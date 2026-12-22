@@ -59,7 +59,6 @@
   function clientReportsOn() { return Prefs.clientReports(load(PERSONA, '')); }
   // Open the Calculator where your letting type points (main screen, that way out chosen). false for not sure / none.
   function openPreferred() { var o = Prefs.opening(load(LETTING, '')); if (!o) return false; calcKey = o.calc; store(STRAT_KEY, calcKey); setLet(o.exit); return true; }
-  var LETTINGS = [['single', 'Single let', ['btl']], ['hmo', 'By the room (HMO)', ['hmo', 'hmobrr', 'r2rhmo']], ['sa', 'Nightly (SA)', ['sabtl', 'sabrr', 'r2rsa']], ['unsure', 'Not sure yet', []]];
 
   // The deal is only what the person has typed. Every calculator reads it, so a value entered once
   // appears in every calculator that has that field. Anything not typed shows the sheet's example.
@@ -68,11 +67,6 @@
   // The figures reused on every deal (legal costs, LTV...). Stored apart from the deal, applied under whatever is typed.
   var USUAL_KEY = 'deal-analyser:usual', usual = load(USUAL_KEY, {});
   function eff(d) { return Calc.withUsual(d, usual); }
-
-  function newDeal() {
-    if (Object.keys(deal).length && !confirm('Clear the details you have entered and start a new deal?')) return;
-    deal = {}; store(DEAL, deal); route();
-  }
 
   // A note on a saved deal (viewing booked, what the agent said...), kept with the deal on this phone.
   function noteArea(initial, onChange) {
@@ -85,7 +79,7 @@
   // ---- Calculators list --------------------------------------------------------------------------
   function exampleCount(c, only) {
     var n = 0; c.layout.forEach(function (sec) { sec.items.forEach(function (it) {
-      var id = it.field ? it.field.id : it.choice ? it.choice.id : null;
+      var id = it.field ? it.field.id : null;
       if (only && only.indexOf(id) < 0) return;
       if (id && !Object.prototype.hasOwnProperty.call(deal, id) && !(Object.prototype.hasOwnProperty.call(usual, id) && usual[id] !== '')) n++;
     }); });
@@ -98,7 +92,6 @@
     { key: 'btl', name: 'BTL', calc: 'btl' }, { key: 'hmo', name: 'HMO BTL', calc: 'hmo' }, { key: 'sabtl', name: 'SA BTL', calc: 'sabtl' },
     { key: 'r2rhmo', name: 'R2R HMO', calc: 'r2rhmo' }, { key: 'r2rsa', name: 'R2R SA', calc: 'r2rsa' }
   ];
-  var MAIN_STRATS = ['brr', 'recycle'], stratMore = false;
   // One plain sentence per strategy, so the abbreviations never have to be known.
   var STRAT_HELP = {
     recycle: 'Max price: the most you can pay and still get all your money back when you refinance.',
@@ -985,7 +978,6 @@
       if (current.layout.length > 1 && !recycle) fig.appendChild(h('p', 'c6-sec', sec.title));
       sec.items.forEach(function (it) {
         if (it.field) { fig.appendChild(buildField(it.field)); any = true; }
-        else if (it.choice) { fig.appendChild(buildChoice(it.choice)); any = true; }
         else if (it.note) fig.appendChild(h('p', 'note', it.note));
         else if (it.banner) { var bn = h('div', 'banner', it.banner.text); bn.hidden = true; fig.appendChild(bn); nodes.banners.push([it.banner.id, bn]); }
         else if (it.calc.id === 'sdlt') readonlyRow(fig, it.calc);
@@ -1067,14 +1059,6 @@
     if (f.note) row.appendChild(h('div', 'b1-sub', f.note));
     nodes.figs.push(function () { if (win) win.settle(); if (top) top.grow(); inp._sync(); sl._sync(); });
     return row;
-  }
-  // A choice field: the calculator's segmented picker. Picking updates just this row and recomputes.
-  function buildChoice(ch) {
-    var wrap = h('div', 'choice'), lab = h('label', '', ch.label);
-    if (ch.note) lab.appendChild(h('small', '', ch.note));
-    wrap.appendChild(lab);
-    wrap.appendChild(segPicker(ch.options, Object.prototype.hasOwnProperty.call(deal, ch.id) ? deal[ch.id] : ch.def, function (x) { deal[ch.id] = x; store(DEAL, deal); update(); }, { label: ch.label }));
-    return wrap;
   }
   // A short, plain sentence for the verdict panel. Built from the calculator's own numbers, not invented copy.
   function verdictSentence(c, v) {

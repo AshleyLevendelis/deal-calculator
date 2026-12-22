@@ -58,7 +58,7 @@ anti-aliasing noise (at most 5 of 255 shades) on the Save bar at 360px; no sidew
   slider bubble, drag, snap tick once per entry, Set price, arrow keys, Reset, one fold open at a time, remembered exit
   and bridging, the verdict strip and its chips, Save in the panel, no action bar, Clear figures and the empty state,
   nothing behind the tab bar, 44px tap targets.
-- Every change that touches a precached file bumps the cache name in sw.js (deal-calculator-v1, v2, ...).
+- Every change that touches a precached file bumps the cache name in sw.js (deal-calculator-v1, v2, ...; now v39).
 - Push straight to main is fine. Do the tests first.
 - The live site and the Vercel project cannot be read from a cloud session (the egress proxy blocks *.vercel.app and the
   Vercel connection may not grant read access to the project). Ask Ashley to check on her phone.
@@ -540,3 +540,7 @@ first restyle)
 - The shell here breaks on apostrophes inside heredocs: write scripts to a file with the Write tool, then run them.
 - Browser preview: a fresh tab has empty storage and shows onboarding; HTTP-cache the page with ?v=N when re-testing.
 - Ashley is non-technical: plain words, short summary at the end of every message, no file names unless asked.
+
+## Tidy-up (Dec 2026): dead code removed
+- Removed unused code: newDeal, LETTINGS, MAIN_STRATS / stratMore, the choice-field builder (buildChoice; no calculator has a choice field now) and the CSS .choice, .r2r-total, .r2r-brk. Cache v39.
+- Stale notes: the older sections above describe the pre-10a rent to rent screen (Figures | Results switch, "Rent to rent" back button) and the pill-row strategies. The 10a and "One style" sections are the truth; the Figures | Results switch (viewSwitch) is now used by the Buy screen only.
