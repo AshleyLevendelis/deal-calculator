@@ -45,7 +45,7 @@ h1{font:400 32px/1.05 'Instrument Serif',Georgia,serif;margin:6px 0 4px}
 .fee{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.fee span{font:600 14px 'Geist'}.fee b{font:700 24px 'Geist';color:var(--brand)}
 .terms{white-space:pre-line;font-size:13px;line-height:1.55;color:#3d3933;margin:8px 0 0}
 .step{display:flex;gap:12px;align-items:flex-start;padding:6px 0;font-size:13.5px;line-height:1.45;color:#3d3933}.step i{flex:none;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 12px 'Geist';font-style:normal;color:#fff;background:var(--brand)}
-.foot{font-size:11.5px;line-height:1.5;color:var(--faint);padding:4px 2px}
+.foot{font-size:11.5px;line-height:1.5;color:var(--mute);padding:4px 2px}
 .bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;padding:12px 16px calc(16px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--rule)}
 .bar>*{min-height:52px;border-radius:999px;font:700 16px 'Geist';display:flex;align-items:center;justify-content:center;text-decoration:none;cursor:pointer}
 .call{flex:none;padding:0 22px;border:1.5px solid #d9d3c7;background:var(--card);color:var(--ink)}
@@ -81,7 +81,7 @@ h1{font:400 32px/1.05 'Instrument Serif',Georgia,serif;margin:6px 0 4px}
     document.documentElement.style.setProperty('--brand', color);
     if (/^(classic|editorial|bold|memo)$/.test(p.look || '')) document.body.className = 'look-' + p.look;
     document.title = d.title + (b.company ? ' · ' + b.company : '');
-    var html = '<div class="top"><span class="chip">' + esc(DP.initials(b)) + '</span><span><b>' + esc(b.company || b.name) + '</b><small>For ' + esc(d.client) + '</small></span></div>' +
+    var html = '<div class="top">' + (DP.initials(b) === '?' ? '' : '<span class="chip">' + esc(DP.initials(b)) + '</span>') + '<span><b>' + esc(b.company || b.name) + '</b><small>For ' + esc(d.client) + '</small></span></div>' +
       '<div class="eyebrow">' + esc(d.eyebrow) + '</div><h1>' + esc(d.title) + '</h1><div class="sub">' + esc(d.sub) + '</div>' +
       '<div class="stats">' + d.stats.map(function (s) { return '<div class="stat"><b style="color:' + esc(s.color) + '">' + esc(s.val) + '</b><span>' + esc(s.label) + '</span></div>'; }).join('') + '</div>';
     var cards = {
@@ -91,7 +91,7 @@ h1{font:400 32px/1.05 'Instrument Serif',Georgia,serif;margin:6px 0 4px}
         '<div class="key"><span>' + esc(d.keyLabel) + '</span><b>' + esc(d.keyVal) + '</b></div>'; },
       exits: function () { return d.exits.map(function (x) { return '<div class="exit"><b>' + esc(x.name) + '</b><span class="h" style="color:' + esc(x.color) + '">' + esc(x.head) + '</span><p>' + esc(x.detail) + '</p></div>'; }).join(''); },
       evidence: function () { return '<div class="pair">' + d.evidence.map(function (e) { return '<div class="panel"><span>' + esc(e.label) + '</span><b>' + esc(e.big) + '</b><small>' + esc(e.detail) + '</small></div>'; }).join('') + '</div><p class="note">' + esc(d.evidenceSrc) + '</p>'; },
-      epc: function () { return '<div class="pair">' + d.epc.map(function (e) { return '<div class="panel"><b style="margin:0">' + esc(e.val) + '</b><small>' + esc(e.label) + '</small></div>'; }).join('') + '</div><p class="note">' + esc(d.epcNote) + '</p>'; },
+      epc: function () { return '<div class="pair">' + d.epc.filter(function (e) { return e.val !== '–'; }).map(function (e) { return '<div class="panel"><b style="margin:0">' + esc(e.val) + '</b><small>' + esc(e.label) + '</small></div>'; }).join('') + '</div><p class="note">' + esc(d.epcNote) + '</p>'; },
       area: function () { return '<div class="area"><span>' + esc(d.district) + '</span></div><p class="note">' + esc(d.areaNote) + '</p>'; },
       photos: function () { return '<p class="note" style="margin:0">Photos are in the PDF. Ask ' + esc(b.company || b.name || 'the sender') + ' to send it.</p>'; },
       fee: function () { return '<div class="fee"><span>Sourcing fee</span><b>' + esc(d.fee) + '</b></div>' + (String(d.terms || '').trim() ? '<p class="terms">' + esc(d.terms) + '</p>' : ''); },
@@ -101,7 +101,7 @@ h1{font:400 32px/1.05 'Instrument Serif',Georgia,serif;margin:6px 0 4px}
     // place, or first when the gallery is off). No photos in the PDF: no Photos card at all.
     var on = (p.on || []).filter(function (k) { return k !== 'photos' || p.hasPhotos; });
     if (p.hasPhotos && on.indexOf('photos') < 0) on.unshift('photos');
-    on.forEach(function (k) { if (cards[k]) html += '<section class="card" data-sec="' + k + '"><h2>' + (k === 'photos' ? 'Photos' : esc(DP.SECS[k][0])) + '</h2>' + cards[k]() + '</section>'; });
+    on.forEach(function (k) { if (cards[k]) html += '<section class="card" data-sec="' + k + '"><h2>' + esc(DP.secTitle(k, d)) + '</h2>' + cards[k]() + '</section>'; });
     html += '<p class="foot">Estimates only, not financial, tax or legal advice. Figures based on information available on ' + esc(d.date) + '. ' +
       esc([[b.name, b.company].filter(Boolean).join(', '), b.phone, b.email, b.web].filter(Boolean).join(' · ')) + '</p>';
     m.innerHTML = html;

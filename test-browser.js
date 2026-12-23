@@ -9,10 +9,17 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = http.createServer((req, res) => { const f = path.join(__dirname, decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html');
   if (!f.startsWith(__dirname) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); });
+// Save (Dec 2026): the app's own sheet. Names the deal and saves it as a new one.
+const saveAs = async (pg, name) => { await pg.click('.pin .pin-save'); await pg.fill('#save-name', name); await pg.click('.sv-btn:text-matches("^Save")'); await pg.waitForTimeout(150); };
 let fails = 0; const ok = (n, c, x) => { console.log((c ? 'ok:   ' : 'FAIL: ') + n + (c ? '' : ' ' + (x || ''))); if (!c) fails++; };
 server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + server.address().port; const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', hasTouch: false });
   await ctx.addInitScript(() => { localStorage.setItem('deal-analyser:onboarded', 'true'); if (!sessionStorage.getItem('fm')) { sessionStorage.setItem('fm', '1'); localStorage.setItem('deal-analyser:fundMode', '"mortgage"'); } window.__buzz = 0; navigator.vibrate = () => { window.__buzz++; return true; }; });
-  const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+  const errs = [], jobs = [];                       // the sections do not depend on each other: they run side by side, at most four at a time
+  const fresh = async (seed) => { const c = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await c.addInitScript(sd => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1'); localStorage.clear(); Object.keys(Object.assign({ fundMode: 'mortgage' }, sd)).forEach(k => localStorage.setItem('deal-analyser:' + k, JSON.stringify(Object.assign({ fundMode: 'mortgage' }, sd)[k]))); }, seed || {});
+      const q = await c.newPage(); q.on('pageerror', e => errs.push(e.message)); return { c, q }; };
+  jobs.push(async () => {
+  const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message));
   await p.goto(BASE + '/index.html#c/brr'); await p.waitForTimeout(300);
   for (const [id, v] of [['lg-endValue', 230000], ['lg-purchasePrice', 125000], ['lg-refurb', 30000], ['lg-legal', 1500]]) await p.fill('#' + id, String(v));
   await p.evaluate(() => document.activeElement.blur());
@@ -194,9 +201,27 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
   ok('open or shut is remembered for the session', await p.isVisible('.vs-chips'));
   await p.click('.vs-row'); await p.waitForTimeout(50); ok('tapping again shuts it', !(await p.isVisible('.vs-chips')));
   await p.click('.exit-tile:has(.nm:text-is("BTL"))'); await p.waitForTimeout(80);
-  let saidSaved = false; const onDialog = d => { if (d.type() === 'prompt') d.accept('Panel save test'); else { saidSaved = /Saved/.test(d.message()); d.accept(); p.off('dialog', onDialog); } }; p.on('dialog', onDialog);
-  await p.click('.pin-save'); await p.waitForTimeout(150);
-  ok('Save in the panel saves the deal', saidSaved && (await p.evaluate(() => JSON.parse(localStorage.getItem('deal-analyser:deals') || '[]').some(d => d.name === 'Panel save test' && d.letting === 'btl'))));
+  let boxes = 0; const onDialog = d => { boxes++; d.dismiss(); }; p.on('dialog', onDialog);
+  await p.click('.pin-save'); await p.waitForTimeout(80);
+  ok('Save opens the app’s own sheet, name box ready, Save off until there is a name', (await p.textContent('#settings-sheet h2')) === 'Save this deal' && await p.evaluate(() => document.activeElement.id === 'save-name') && await p.isDisabled('.sv-btn') && (await p.locator('.sv-btn').count()) === 1);
+  await p.fill('#save-name', '   '); ok('... a blank name does not count', await p.isDisabled('.sv-btn'));
+  await p.fill('#save-name', ' Panel save test '); await p.press('#save-name', 'Enter'); await p.waitForTimeout(120);
+  const saves = () => p.evaluate(() => JSON.parse(localStorage.getItem('deal-analyser:deals') || '[]'));
+  ok('Save in the panel saves the deal (Enter works too), says so, and links to Saved; no browser box', boxes === 0 && (await p.textContent('#settings-sheet h2')) === 'Saved' && (await p.textContent('.bs-intro')).includes('Panel save test') && (await p.$$eval('#settings-sheet .st9-link b', bs => bs.map(x => x.textContent).join())) === 'See your saved deals' && (await saves()).some(d => d.name === 'Panel save test' && d.letting === 'btl'));
+  await p.click('.bs-done'); await p.waitForTimeout(50);
+  // the same deal again: update it, or keep a second one
+  const n0 = (await saves()).length; await p.fill('#lg-refurb', '31000'); await p.evaluate(() => document.activeElement.blur()); await p.click('.pin-save'); await p.waitForTimeout(80);
+  ok('saving it again offers to update it first', (await p.$$eval('.sv-btn', bs => bs.map(x => x.textContent).join('|'))) === 'Update “Panel save test”|Save as a new deal');
+  await p.click('.sv-btn:text-matches("^Update")'); await p.waitForTimeout(100);
+  ok('... which replaces its figures and adds no copy', (await saves()).length === n0 && String((await saves())[0].data.refurb) === '31000' && (await saves())[0].name === 'Panel save test', JSON.stringify([(await saves()).length, n0]));
+  await p.click('.bs-done'); await p.fill('#lg-refurb', '30000'); await p.evaluate(() => document.activeElement.blur()); await p.click('.exit-tile:has(.nm:text-is("SA"))'); await p.waitForTimeout(60); await saveAs(p, 'Second copy');
+  ok('... or keeps both', (await saves()).length === n0 + 1 && (await saves())[0].name === 'Second copy' && (await saves())[0].letting === 'sa' && String((await saves())[1].data.refurb) === '31000');
+  await p.click('.bs-done');
+  await p.evaluate(() => { const real = Storage.prototype.setItem; window.__real = real; Storage.prototype.setItem = function (k, v) { if (k === 'deal-analyser:deals') throw new Error('full'); return real.call(this, k, v); }; });
+  await p.click('.pin-save'); await p.fill('#save-name', 'Will not fit'); await p.click('.sv-btn.sec'); await p.waitForTimeout(60);
+  ok('a phone with no storage left says the deal was not saved (it used to say Saved)', await p.isVisible('.sv-full') && /not saved/.test(await p.textContent('.sv-full')) && (await p.textContent('#settings-sheet h2')) === 'Save this deal');
+  await p.evaluate(() => { Storage.prototype.setItem = window.__real; }); await p.click('.bs-done'); p.off('dialog', onDialog);
+  await p.click('.exit-tile:has(.nm:text-is("BTL"))'); await p.waitForTimeout(80);
   // ---- Clear figures and the empty state ----
   await p.click('.vs-row'); await p.waitForTimeout(30);                      // targets open, then clear: no empty chip area left behind
   await p.click('.clear-pill'); await p.waitForTimeout(100);
@@ -307,8 +332,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
   ok('Clear figures empties any other costs too', (await p.$eval('#lg-otherUpfront', e => e.value)) === '');
   await p.click('.pin-reset'); await p.waitForTimeout(60);
   ok('Reset puts it back to its starting £0', (await p.$eval('#lg-otherUpfront', e => e.value)) === '');
+  });
   // ---- design 8a: Figures | Results under the exit tiles ----
-  {
+  jobs.push(async () => {
     const c2 = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     await c2.addInitScript(() => { localStorage.setItem('deal-analyser:onboarded', 'true'); if (!sessionStorage.getItem('fm')) { sessionStorage.setItem('fm', '1'); localStorage.setItem('deal-analyser:fundMode', '"mortgage"'); } });
     const q = await c2.newPage(); q.on('pageerror', e => errs.push(e.message));
@@ -349,9 +375,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     ok('8a: a new session starts on Figures', (await r.$$eval('.lg-switch button', bs => bs.map(x => x.getAttribute('aria-pressed')).join())) === 'true,false');
     ok('8a: no sideways scroll in either view', await q.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
     await c3.close(); await c2.close();
-  }
+  });
   // ---- Rent to rent (design 7b with the 8b switch) ----
-  {
+  jobs.push(async () => {
     const c4 = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     await c4.addInitScript(() => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1'); localStorage.clear(); localStorage.setItem('deal-analyser:onboarded', 'true'); });
     const q = await c4.newPage(); q.on('pageerror', e => errs.push(e.message));
@@ -361,7 +387,7 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     ok('10a: the switch is 30px high with a 44px tap area, no wider than 200px', await q.evaluate(() => { const s = document.querySelector('.mode-seg'), b = s.querySelector('button'), a = getComputedStyle(b, '::after'); return s.getBoundingClientRect().width <= 200.5 && b.getBoundingClientRect().height <= 31 && b.getBoundingClientRect().height + 2 * 7 >= 44; }));
     await q.click('.mode-seg button:text-is("Rent to rent")'); await q.waitForTimeout(250);
     ok('r2r: Rent to rent opens R2R HMO on the same screen: Calculator title, the switch on Rent to rent, monthly profit', (await q.url()).endsWith('#c/r2rhmo') && (await txt('.pin-title')) === 'Calculator' && (await q.$$eval('.mode-seg button[aria-pressed=true]', bs => bs.map(x => x.textContent).join())) === 'Rent to rent' && (await txt('.pin-exit')) === 'R2R HMO' && (await txt('.pin-eye')) === 'Monthly profit');
-    ok('r2r: the sheet example: £700 a month, 117.8% ROI on your money in, own money £7,132, £8,400 a year', (await txt('.pin-fig')) === '£700' && (await txt('.pin-side-fig')) === '117.8%' && (await txt('.pin-side-cap')) === 'ROI on your money in' && (await q.$$eval('.pin-tile', ts => ts.map(t => t.innerText.replace(/\s+/g, ' ')).join(' | '))) === 'Your own money in £7,132 Up-front rent, refurb and furnishing | Profit a year £8,400 Monthly profit × 12', await q.$$eval('.pin-tile', ts => ts.map(t => t.innerText.replace(/\s+/g, ' ')).join(' | ')));
+    ok('r2r: the sheet example: £700 a month, 117.8% ROI on your money in, own money £7,132, £8,400 a year', (await txt('.pin-fig')) === '£700' && (await txt('.pin-side-fig')) === '117.8%' && (await txt('.pin-side-cap')) === 'ROI on your money in' && (await q.$$eval('.pin-tile', ts => ts.map(t => t.innerText.replace(/\s+/g, ' ')).join(' | '))) === 'Your own money in £7,132 All up-front costs | Profit a year £8,400 Monthly profit × 12', await q.$$eval('.pin-tile', ts => ts.map(t => t.innerText.replace(/\s+/g, ' ')).join(' | ')));
     ok('r2r: £700 meets the £500 target, so the figure is green', await q.$eval('.pin-fig', e => e.classList.contains('good')));
     ok('r2r: the verdict strip: 2/3, Close, amber, "Back in 6 months (10.2)"', (await txt('.vs-score')) === '2/3' && (await txt('.vs-txt')) === 'Close · Back in 6 months (10.2)' && await q.$eval('.vstrip', e => e.classList.contains('amber')), await txt('.vs-txt'));
     await q.click('.vs-row'); await q.waitForTimeout(60);
@@ -382,7 +408,7 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.click('.pin-reset'); await q.waitForTimeout(80);
     ok('r2r: Reset puts every figure back, untyped again', (await txt('.pin-fig')) === '£700' && !(await q.isVisible('.pin-reset')) && await q.evaluate(() => { const d = JSON.parse(localStorage.getItem('deal-analyser:deal')) || {}; return !('rentPaid' in d); }));
     // R2R SA: its own units, never the HMO's rooms
-    await q.fill('#lg-rooms', '6').catch(() => {});
+    await q.fill('#lg-rooms', '6', { timeout: 1000 }).catch(() => {});
     await q.click('.r2r-tile:has(.nm:text-is("R2R SA"))'); await q.waitForTimeout(250);
     ok('r2r: R2R SA: its own panel and figures; the HMO\'s rooms do not carry over', (await q.url()).endsWith('#c/r2rsa') && (await txt('.pin-exit')) === 'R2R SA' && (await q.$$eval('.lg-fold .fold-txt b', fs => fs.map(f => f.textContent).join(' | '))) === 'Money in | Income | Costs a month');
     await q.click('.lg-fold:has(b:text-is("Income")) .fold-head'); await q.waitForTimeout(60);
@@ -392,10 +418,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.click('.lg-fold:has(b:text-is("Costs a month")) .fold-head'); await q.waitForTimeout(60);
     ok('r2r: SA costs include the booking commission and the channel manager', (await q.$$eval('.lg-fold.open .rent-row label', ls => ls.map(l => l.textContent).join(' | '))) === 'Rent you pay the landlord | Booking commission | Maintenance | Council tax | Utilities | Channel manager');
     ok('r2r: no sideways scroll', await q.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
-    await q.click('.pin-reset').catch(() => {}); await q.waitForTimeout(80);
+    await q.click('.pin-reset', { timeout: 1000 }).catch(() => {}); await q.waitForTimeout(80);
     // Save remembers it is a rent to rent deal and opens back on this screen
-    q.on('dialog', d => d.type() === 'prompt' ? d.accept('R2R test') : d.accept());
-    await q.click('.pin-save'); await q.waitForTimeout(150);
+    await saveAs(q, 'R2R test');
     const saved = await q.evaluate(() => JSON.parse(localStorage.getItem('deal-analyser:deals'))[0]);
     ok('r2r: Save keeps it as an R2R SA deal in Rent to rent mode', saved && saved.name === 'R2R test' && saved.calc === 'r2rsa' && saved.mode === 'r2r', JSON.stringify(saved && { calc: saved.calc, mode: saved.mode }));
     await q.goto(BASE + '/index.html#saved'); await q.waitForTimeout(250); await q.click('.d6-open'); await q.waitForTimeout(250);
@@ -407,9 +432,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.goto(BASE + '/index.html#c/r2rhmo'); await q.waitForTimeout(250);
     ok('r2r: its disclaimer asks you to check the landlord’s consent, and the usual figures link is there', (await txt('.legal-foot')).includes('Check your landlord’s consent and the contract before you sign.') && await q.isVisible('.text-link:text-is("Set my usual figures →")'));
     await c4.close();
-  }
+  });
   // ---- My usual figures (design 9b) ----
-  {
+  jobs.push(async () => {
     const c5 = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     await c5.addInitScript(() => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1'); localStorage.clear(); localStorage.setItem('deal-analyser:onboarded', 'true'); });
     const q = await c5.newPage(); q.on('pageerror', e => errs.push(e.message));
@@ -440,9 +465,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     ok('usual 9b: a usual figure reaches the Calculator', await (async () => { await q.fill('#u-legal', '2000'); await q.waitForTimeout(40); await q.click('.pin-back'); await q.waitForTimeout(250); return (await q.$eval('#lg-legal', e => e.value)) === '2,000'; })());
     ok('usual 9b: no sideways scroll', await q.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
     await c5.close();
-  }
+  });
   // ---- Settings (design 9a) ----
-  {
+  jobs.push(async () => {
     const c6 = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     await c6.addInitScript(() => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1'); localStorage.clear(); localStorage.setItem('deal-analyser:onboarded', 'true'); });
     const q = await c6.newPage(); q.on('pageerror', e => errs.push(e.message));
@@ -466,12 +491,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.click('#gear'); await q.waitForTimeout(80); await q.click('#settings-overlay', { position: { x: 20, y: 20 } }); await q.waitForTimeout(60);
     ok('settings 9a: tapping the dimmed page closes it', !(await q.isVisible('#settings-sheet')));
     await c6.close();
-  }
+  });
   // ---- Setup answers that count (design 10) ----
-  {
-    const fresh = async (seed) => { const c = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
-      await c.addInitScript(sd => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1'); localStorage.clear(); Object.keys(Object.assign({ fundMode: 'mortgage' }, sd)).forEach(k => localStorage.setItem('deal-analyser:' + k, JSON.stringify(Object.assign({ fundMode: 'mortgage' }, sd)[k]))); }, seed || {});
-      const q = await c.newPage(); q.on('pageerror', e => errs.push(e.message)); return { c, q }; };
+  jobs.push(async () => {
     // the whole setup, as a sourcer who lets by the room
     let { c, q } = await fresh();
     await q.goto(BASE + '/index.html'); await q.waitForTimeout(300);
@@ -481,7 +503,7 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.click('.ob10-go'); await q.waitForTimeout(60);
     ok('setup 10b: step 2, both bars filled, four letting cards with "Opens on" tags', (await q.locator('.ob10-bars i.on').count()) === 2 && (await q.$$eval('.ob10-tag', ts => ts.map(t => t.textContent).join('|'))) === 'Opens on BRR → BTL|Opens on BRR → HMO|Opens on BRR → SA|Opens on BRR → BTL');
     await q.fill('#ob-price', '60000'); await q.fill('#ob-end', '225000'); await q.click('.ob10-let:has(b:text-is("By the room"))'); await q.waitForTimeout(60);
-    ok('setup 10b: typed figures survive choosing a letting card', (await q.$eval('#ob-price', e => e.value)) === '60000' && (await q.$eval('.ob10-let[aria-checked=true] b', e => e.textContent)) === 'By the room');
+    ok('setup 10b: typed figures survive choosing a letting card', (await q.$eval('#ob-price', e => e.value)) === '60,000' && (await q.$eval('.ob10-let[aria-checked=true] b', e => e.textContent)) === 'By the room');
     await q.click('.ob10-go'); await q.waitForTimeout(60);
     ok('setup 10c: You’re set up, with what changed', (await q.textContent('.ob10-h')) === 'You’re set up' && (await q.$$eval('.ob10-sr b', bs => bs.map(x => x.textContent).join('|'))) === 'Calculator opens on BRR → HMO|Explanations off|Deal packs on|Your first deal is started' && (await q.isVisible('.ob10-brand')));
     ok('setup 10c: the branding card is for deal packs', (await q.textContent('.ob10-brand b')) === 'Brand your deal packs' && (await q.textContent('.ob10-brand-go')) === 'Set up branding →');
@@ -489,9 +511,8 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.click('.ob10-go'); await q.waitForTimeout(300);
     ok('setup: finishing opens the main Calculator with HMO chosen, answers saved', !(await q.isVisible('#v-onboard')) && (await q.url()).endsWith('#c/brr') && (await q.textContent('.pin-exit')) === 'BRR → HMO' && (await q.evaluate(() => [localStorage.getItem('deal-analyser:persona'), localStorage.getItem('deal-analyser:lettingType')].join())) === '"source","hmo"' && (await q.$eval('#lg-purchasePrice', e => e.value)) === '60,000');
     // sourcer: a Deal pack on saved deals and after saving
-    q.on('dialog', d => d.type() === 'prompt' ? d.accept('Test house') : d.dismiss());
-    await q.click('.pin-save'); await q.waitForTimeout(150);
-    ok('sourcer: Save offers Make a deal pack (PRO) only', (await q.$$eval('#settings-sheet .st9-link b', bs => bs.map(b => b.textContent).join('|'))) === 'Make a deal packPRO');
+    await saveAs(q, 'Test house');
+    ok('sourcer: Save offers Make a deal pack (PRO) only', (await q.$$eval('#settings-sheet .st9-link b', bs => bs.map(b => b.textContent).join('|'))) === 'Make a deal packPRO|See your saved deals');
     await q.click('#settings-sheet .bs-done'); await q.waitForTimeout(80);
     await q.goto(BASE + '/index.html#saved'); await q.waitForTimeout(250);
     ok('sourcer: every saved deal has a Deal pack button (no Client report)', (await q.$$eval('.rep10', bs => bs.map(b => b.textContent).join())) === 'Deal pack' && (await q.$eval('.rep10', e => e.getBoundingClientRect().height)) >= 44);
@@ -541,6 +562,8 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.goto(BASE + '/index.html'); await q.waitForTimeout(300);
     ok('not sure: today’s start (where you were)', (await q.textContent('.pin-exit')) === 'Flip');
     await c.close();
+  });
+  jobs.push(async () => { let c, q;
     // ---- 11a Mortgage payments in the How you'll pay card (second 11a hand-off) ----
     ({ c, q } = await fresh({ onboarded: true, brrlet: 'btl', deal: { endValue: 230000, purchasePrice: 125000, refurb: 30000, legal: 1500 } }));
     await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(300);
@@ -554,6 +577,8 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     ok('11a: with bridging, the first tile says Bridge instead', (await mort()).startsWith('Until the refinance Bridge instead Bridge interest is in its cost above|After the refinance £863'));
     ok('11a: the rate box is 44px tall', (await q.$eval('#lg-mortRate11', e => e.getBoundingClientRect().height)) >= 44);
     await c.close();
+  });
+  jobs.push(async () => { let c, q;
     // ---- 11 Oct 2026: a flip shows the flip price and no lender wording; buying a home to live in ----
     ({ c, q } = await fresh({ onboarded: true, brrlet: 'none', deal: { endValue: 1100000, refurb: 200000, legal: 3000, purchasePrice: 724545, ltv: 90, depositPct: 10 } }));
     await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(300);
@@ -590,6 +615,8 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     ok('home: tap targets 44px or more (the 38px −/+ have a 6px invisible margin all round)', !hbSmall.length && (await q.$eval('.hb .nudge', e => getComputedStyle(e, '::after').top)) === '-6px', JSON.stringify(hbSmall));
     for (const w of [360, 430]) { await q.setViewportSize({ width: w, height: 800 }); await q.waitForTimeout(80); ok('home: no sideways scrolling at ' + w + 'px', (await q.evaluate(() => document.documentElement.scrollWidth)) <= w); }
     await c.close();
+  });
+  jobs.push(async () => { let c, q;
     // ---- Every strategy (#compare) and the old Client report (#report) removed (7 Oct 2026) ----
     ({ c, q } = await fresh({ onboarded: true, persona: 'source', report: { by: 'Levendelis Property' }, deals: [{ id: 'a1', v: 2, calc: 'flip', view: 'brr', letting: 'btl', name: 'A', data: { endValue: 200000, purchasePrice: 100000 }, savedAt: 1 }, { id: 'b2', v: 2, calc: 'flip', view: 'brr', letting: 'btl', name: 'B', data: { endValue: 250000, purchasePrice: 140000 }, savedAt: 2 }] }));
     await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(250);
@@ -613,11 +640,13 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.goto(BASE + '/index.html#pack-brand'); await q.waitForTimeout(250);
     ok('the old Report branding name carries into the deal pack’s business name', (await q.inputValue('.pk-field:has(span:text-is("Business name")) input')) === 'Levendelis Property');
     await c.close();
+  });
+  jobs.push(async () => { let c, q;
     // ---- Deal pack (design 12a / 12b / 12d / 14c, 7 Oct 2026; sourcers only) ----
     ({ c, q } = await fresh({ onboarded: true, persona: 'source', brrlet: 'btl', deal: { endValue: 230000, purchasePrice: 125000, refurb: 30000, legal: 1500 } }));
-    let copied = ''; q.on('dialog', d => { if (d.message() === 'Copy this link') { copied = d.defaultValue(); d.dismiss(); } else if (d.type() === 'prompt') d.accept('12 Albert Road'); else d.accept(); });
+    let copied = ''; q.on('dialog', d => { if (d.message() === 'Copy this link') { copied = d.defaultValue(); d.dismiss(); } else d.accept(); });
     await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(300);
-    await q.click('.pin-save'); await q.waitForTimeout(150);
+    await saveAs(q, '12 Albert Road');
     await q.click('#settings-sheet .st9-link:has-text("Make a deal pack")'); await q.waitForTimeout(250);
     ok('pack: Make a deal pack with no template yet opens setup step 1 of 5, without the tab bar', (await q.url()).endsWith('#pack-setup') && (await q.textContent('.pk14-h')) === 'Pick a look' && (await q.textContent('.pk14-step')) === 'Step 1 of 5' && (await q.locator('.pk14-bars i').count()) === 5 && (await q.locator('.pk14-bars i.on').count()) === 1 && !(await q.isVisible('#tabs')));
     ok('pack 14c: four looks with real cover thumbnails, Classic chosen', (await q.$$eval('.pk14-lrow b', bs => bs.map(b => b.textContent).join())) === 'Classic,Editorial,Bold,Memo' && (await q.locator('.pk14-look .dp-page').count()) === 4 && (await q.textContent('.pk14-look[aria-pressed=true] .pk14-lrow b')) === 'Classic');
@@ -761,9 +790,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     ok('pack: setup from Settings starts at step 1 and previews with example figures', (await q.textContent('.pk14-step')) === 'Step 1 of 5' && (await q.textContent('.pk14-pvh small')).endsWith('· example figures'));
     await q.click('.pk14-done'); await q.waitForTimeout(60);
     // a second deal gets its own pack; the first deal's pack comes back from Saved
-    await q.click('#settings-sheet .bs-done').catch(() => {}); await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(250);
-    q.removeAllListeners('dialog'); q.on('dialog', d => d.type() === 'prompt' ? d.accept('7 Kent Street') : d.accept());
-    await q.click('.pin-save'); await q.waitForTimeout(150); await q.click('#settings-sheet .st9-link:has-text("Make a deal pack")'); await q.waitForTimeout(300);
+    await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(250);
+    
+    await saveAs(q, '7 Kent Street'); await q.click('#settings-sheet .st9-link:has-text("Make a deal pack")'); await q.waitForTimeout(300);
     ok('pack: a second saved deal starts its own pack from the default template (no details or photos from the first)', (await q.url()).endsWith('#pack') && (await q.inputValue('.pk-field:has(span:text-is("Street address")) input')) === '7 Kent Street' && (await q.inputValue('.pk-field:has(span:text-is("Town")) input')) === '' && !(await q.locator('.pk-slot.cover img').count()) && (await q.textContent('.pk-go')) === 'Preview the pack · 5 pages');
     await q.goto(BASE + '/index.html#saved'); await q.waitForTimeout(250);
     await q.click('.rep10[aria-label="Deal pack for 12 Albert Road"]'); await q.waitForTimeout(300);
@@ -774,12 +803,14 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
         ok('pack: no sideways scrolling on ' + hsh + ' at ' + w + 'px, ' + scheme, (await q.evaluate(() => document.documentElement.scrollWidth)) <= w); }
     }
     await c.close();
+  });
+  jobs.push(async () => { let c, q;
     // ---- deal pack fixes (8 Oct 2026): the saved deal decides the figures; the address comes from the deal ----
     const tplSeed = { list: [{ id: 't1', name: 'Standard pack', look: 'classic', order: ['summary', 'figures', 'exits', 'evidence', 'epc', 'area', 'photos', 'fee', 'next'], off: {}, hide: false, fee: 3000, terms: 'x' }], def: 't1' };
     ({ c, q } = await fresh({ onboarded: true, persona: 'source', brrlet: 'none', packTemplates: tplSeed, deal: { endValue: 230000, purchasePrice: 125000, refurb: 30000, legal: 1500 } }));
-    q.on('dialog', d => d.type() === 'prompt' ? d.accept('36 Kellet Avenue, Leyland PR25 5TE') : d.accept());
+    
     await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(300);
-    await q.click('.pin-save'); await q.waitForTimeout(150); await q.click('#settings-sheet .st9-link:has-text("Make a deal pack")'); await q.waitForTimeout(300);
+    await saveAs(q, '36 Kellet Avenue, Leyland PR25 5TE'); await q.click('#settings-sheet .st9-link:has-text("Make a deal pack")'); await q.waitForTimeout(300);
     const fld = l => q.inputValue('.pk-field:has(span:text-is("' + l + '")) input');
     ok('fixes: the address comes from the saved deal: 36 Kellet Avenue / Leyland / PR25 5TE (never Margate)', (await q.url()).endsWith('#pack') && (await fld('Street address')) === '36 Kellet Avenue' && (await fld('Town')) === 'Leyland' && (await fld('Postcode')) === 'PR25 5TE');
     ok('fixes: a deal saved on Flip is a flip pack: Saved as Flip, no rent or lender rows, Rent figures off', (await q.textContent('.pk-savedas')) === 'Saved as Flip' && !(await q.locator('.pk-row:has-text("Lender pays")').count()) && (await q.getAttribute('.pk-tick-b[aria-label="Rent figures"]', 'aria-checked')) === 'false');
@@ -788,9 +819,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     ok('fixes: the flip pack leads with the flip profit (£67,250), with no refinance anywhere', fp.includes('Profit if sold') && fp.includes('£67,250') && fp.includes('Margin on sale price') && !/refinance/i.test(fp) && /Flip · buy, refurb, sell/i.test(fp) && fp.includes('Leyland'), fp.slice(0, 300));
     await c.close();
     ({ c, q } = await fresh({ onboarded: true, persona: 'source', packTemplates: tplSeed, deal: { purchasePrice: 90000 } }));
-    q.on('dialog', d => d.type() === 'prompt' ? d.accept('5 Mill Lane, Preston') : d.accept());
+    
     await q.goto(BASE + '/index.html#c/hmo'); await q.waitForTimeout(300);
-    await q.click('.pin .pin-save'); await q.waitForTimeout(150); await q.click('#settings-sheet .st9-link:has-text("Make a deal pack")'); await q.waitForTimeout(300);
+    await saveAs(q, '5 Mill Lane, Preston'); await q.click('#settings-sheet .st9-link:has-text("Make a deal pack")'); await q.waitForTimeout(300);
     ok('fixes: a deal saved from HMO BTL: Saved as HMO BTL, its own figures (income, mortgage rate), no refinance rows', (await q.textContent('.pk-savedas')) === 'Saved as HMO BTL' && (await q.locator('.pk-row:has-text("Monthly income")').count()) === 1 && !(await q.locator('.pk-row:has-text("End value")').count()) && (await fld('Town')) === 'Preston');
     await q.click('.pk-go'); await q.waitForTimeout(400);
     const hp = await q.$$eval('.pk-page .dp-page', ps => ps.map(p => p.innerText).join(' '));
@@ -802,9 +833,9 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.goto(BASE + '/index.html#pack'); await q.waitForTimeout(300);
     ok('pack: not a sourcer: the deal pack is not there (address goes to the Calculator; no Deal pack buttons)', (await q.url()).endsWith('#calculators') && !(await q.locator('.pk12').count()));
     await c.close();
-  }
+  });
   // ---- No funding to start with (Ashley, 15 Oct 2026): the BRR results on their own; Mortgage or Bridging if wanted ----
-  {
+  jobs.push(async () => {
     const fresh2 = async (seed) => { const c = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
       await c.addInitScript(sd => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1'); localStorage.clear(); Object.keys(sd).forEach(k => localStorage.setItem('deal-analyser:' + k, JSON.stringify(sd[k]))); }, seed);
       const q = await c.newPage(); q.on('pageerror', e => errs.push(e.message)); return { c, q }; };
@@ -831,6 +862,8 @@ server.listen(0, '127.0.0.1', async () => { const BASE = 'http://127.0.0.1:' + s
     await q.goto(BASE + '/index.html#c/brr'); await q.waitForTimeout(300);
     ok('a phone that already had bridging on keeps it', (await q.$eval('.fund11 .lg-seg button[aria-pressed=true]', e => e.textContent)) === 'Bridging');
     await c.close();
-  }
+  });
+  const pool = async () => { while (jobs.length) { const job = jobs.shift(); await job().catch(e => ok('a section ran to its end', false, String(e.stack || e).split('\n').slice(0, 12).join(' | '))); } };
+  await Promise.all([pool(), pool(), pool(), pool()]);
   ok('no page errors', !errs.length, JSON.stringify(errs));
   await b.close(); server.close(); console.log(fails ? fails + ' failed' : 'all browser checks passed'); process.exit(fails ? 1 : 0); });

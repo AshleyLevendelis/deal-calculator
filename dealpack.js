@@ -5,8 +5,8 @@
 (function (root) {
   var SECS = {
     summary: ['Deal summary', 'Your note and the key numbers'],
-    figures: ['Figures and costs', 'Costs, refinance, cash left in'],
-    exits: ['Exit strategies compared', 'Flip and BRR → BTL, from the calculator'],
+    figures: ['Figures and costs', 'Every cost, then the result'],
+    exits: ['Exit strategies compared', 'What each way out makes'],
     evidence: ['Rent figures', 'Rent and yield from the calculator'],
     epc: ['EPC and size', 'Rating, floor area, £ per sqm'],
     area: ['Area map', 'Town and postcode area'],
@@ -15,6 +15,8 @@
     next: ['Next steps', 'How to reserve']
   };
   var ORDER = Object.keys(SECS);
+  // A section's heading as the client reads it (the builder keeps the SECS names).
+  function secTitle(k, d) { return k === 'exits' && d && d.exits && d.exits.length < 2 ? 'Exit strategy' : k === 'fee' ? 'Fee and terms' : k === 'photos' ? 'Photos' : SECS[k][0]; }
   var LOOK_LIST = [['classic', 'Classic', 'Photo, serif title, clean'], ['editorial', 'Editorial', 'Full-bleed photo, magazine feel'],
     ['bold', 'Bold', 'Your colour, big headline number'], ['memo', 'Memo', 'Figure-led, no cover photo']];
   // The values from the hand-off's Deal Pack Page (null = the brand colour).
@@ -31,7 +33,7 @@
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function n(v) { v = Number(v); return isFinite(v) ? v : 0; }
-  function money(v) { v = n(v); return (v < 0 ? '−' : '') + '£' + Math.round(Math.abs(v)).toLocaleString('en-GB'); }
+  function money(v) { v = n(v); return (v <= -0.5 ? '−' : '') + '£' + Math.round(Math.abs(v)).toLocaleString('en-GB'); }
   function pct(v) { return typeof v === 'number' && isFinite(v) ? (v * 100).toFixed(1) + '%' : '∞'; }
   function colourOk(c) { return /^#[0-9a-f]{6}$/i.test(String(c || '')) ? c : SWATCHES[0]; }
   function initials(b) { return String((b && (b.company || b.name)) || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('') || '?'; }
@@ -69,7 +71,7 @@
     return { kind: st.kind, key: flip ? 'flip' : STRAT[exit] ? exit : 'btl', exitName: st.name, price: n(ps.purchasePrice), endValue: n(ps.endValue), refurb: n(ps.refurb), legal: n(ps.legal), other: n(ps.otherUpfront),
       furnishing: flip ? 0 : n(X.furnishing), sdlt: n(X.own.sdlt), totalIn: n(flip ? f.totalIn : v.totalIn), ltv: n(L.ltv), depositPct: n(ps.depositPct), deposit: n(X.own.deposit),
       newMortgage: n(v.newMortgage), cashLeft: n(v.cashLeft), monthly: n(v.monthly), roi: v.roi, profit: n(f.profit), margin: f.margin, flipRoi: f.flipRoi,
-      rent: n(exit === 'hmo' || exit === 'sa' ? v.income : X.state.monthlyRent), bridgeCost: n(L.bridgeCost) };
+      rent: n(exit === 'hmo' || exit === 'sa' ? v.income : X.state.monthlyRent), bridgeCost: n(L.bridgeCost), fund: L.fund || 'mortgage', bridgeNet: L.bridge ? n(L.bridge.net) : 0 };
   }
   // From one of the other calculators (BTL, HMO BTL, SA BTL, R2R HMO, R2R SA): r = { v: compute().v, s: its state }.
   function figsFromCalc(calcId, r) {
@@ -136,7 +138,7 @@
       : K === 'let' ? [plain('Purchase price', F.price), plain('Money in', F.totalIn), { label: 'Monthly profit', val: money(F.monthly), color: monthColor }, { label: 'Return on money in', val: pct(F.roi), color: INK.ink }]
       : [plain('Rent you pay', F.rentPaid), plain('Money in', F.totalIn), { label: 'Monthly profit', val: money(F.monthly), color: monthColor }, { label: 'Money back in', val: months(F.breakeven), color: INK.ink }];
     var after = K === 'flip' ? [row('Sale price after works', money(F.endValue)), row('Less total cost', '−' + money(F.totalIn)), row('Margin on sale price', pct(F.margin)), row('Return on money in', pct(F.flipRoi))]
-      : K === 'brr' ? [row('Value after works', money(F.endValue)), row('Refinance at ' + F.ltv + '%', money(F.newMortgage)), row('Deposit at purchase (' + F.depositPct + '%)', money(F.deposit))]
+      : K === 'brr' ? [row('Value after works', money(F.endValue)), row('Refinance at ' + F.ltv + '%', money(F.newMortgage)), F.fund === 'cash' ? row('Cash to buy (no mortgage)', money(F.price)) : F.fund === 'bridge' ? row('Bridging loan to buy', money(F.bridgeNet)) : row('Deposit at purchase (' + F.depositPct + '%)', money(F.deposit))]
       : K === 'let' ? [row('Mortgage at ' + F.rate + '% (interest only)', money(F.interest) + '/mo'), row('Monthly income', money(F.income)), row('Monthly costs', money(F.expenses)), row('Monthly profit', money(F.monthly)), row('Annual profit', money(F.annual)), row('Money in', money(F.totalIn))]
       : [row('Rent you pay', money(F.rentPaid) + '/mo'), row('Income', money(F.income) + '/mo'), row('Running costs', money(F.expenses - F.rentPaid) + '/mo'), row('Monthly profit', money(F.monthly)), row('Money back in', months(F.breakeven))];
     var yBase = K === 'let' ? F.price : F.endValue, yld = yBase ? F.rent * 12 / yBase : 0;
@@ -158,7 +160,7 @@
       evidenceSrc: 'Figures as worked out on ' + (o.date || dateText()) + '.',
       epc: [{ val: String(pr.epc || '').trim() || 'Not provided', label: 'EPC rating' }, { val: sqm ? sqm + ' sqm' : 'Not provided', label: 'Floor area' },
         { val: pr.beds ? pr.beds + '-bed' : '–', label: String(pr.type || '').trim() || 'Property' },
-        K === 'r2r' ? { val: '–', label: 'Value per sqm' } : K === 'let' ? { val: sqm ? money(F.price / sqm) : '–', label: 'Price per sqm' } : { val: sqm ? money(F.endValue / sqm) : '–', label: 'Value per sqm after works' }],
+        K === 'r2r' ? { val: '–', label: 'Value per sqm' } : K === 'let' ? { val: sqm ? money(F.price / sqm) : '–', label: 'Price per sqm' } : { val: sqm ? money(F.endValue / sqm) : '–', label: 'Value per sqm after works' }].filter(function (e) { return e.val !== '–'; }),
       epcNote: 'Entered by ' + (B.name || B.company || 'the sourcer') + '.',
       areaNote: hide || !address ? 'Exact address shared once you reserve.' : [address, town, pc].filter(Boolean).join(', '),
       fee: money(o.fee), terms: String(o.terms == null ? DEFAULT_TERMS : o.terms),
@@ -177,6 +179,7 @@
   }
   function chip(B, color, size, radius, font, bg, ink) {
     if (B.logo) return '<span style="flex:none;width:' + size + 'px;height:' + size + 'px;border-radius:' + radius + ';background:#ffffff;display:flex;align-items:center;justify-content:center;overflow:hidden"><img src="' + esc(B.logo) + '" alt="" loading="eager" style="max-width:100%;max-height:100%;object-fit:contain"></span>';
+    if (initials(B) === '?') return '';   // no business name yet: no badge, never a "?"
     return '<span style="flex:none;width:' + size + 'px;height:' + size + 'px;border-radius:' + radius + ';display:flex;align-items:center;justify-content:center;font:' + font + ";color:" + ink + ';background:' + bg + '">' + esc(initials(B)) + '</span>';
   }
   // Every pack picture loads at once (loading="eager"): the print must never start before a photo is there.
@@ -262,7 +265,7 @@
       '<div style="height:' + t.ruleH + ';margin:0 36px;background:' + color + '"></div><div style="flex:1;display:flex;flex-direction:column;padding:6px 36px 0;min-height:0">' +
       page.blocks.map(function (k, j) {
         return '<div class="dp-block" data-sec="' + k + '" style="flex:none;display:flex;flex-direction:column;padding:16px 0 14px;border-top:' + (j ? '1px solid #ece8df' : '0') + '">' +
-          '<div style="align-self:flex-start;margin-bottom:12px;font:' + t.shFont + ';letter-spacing:' + t.shLs + ';text-transform:' + t.shCase + ';color:' + t.shInk + ';background:' + t.shBg + ';padding:' + t.shPad + ';border-radius:6px">' + esc(SECS[k][0]) + '</div>' +
+          '<div style="align-self:flex-start;margin-bottom:12px;font:' + t.shFont + ';letter-spacing:' + t.shLs + ';text-transform:' + t.shCase + ';color:' + t.shInk + ';background:' + t.shBg + ';padding:' + t.shPad + ';border-radius:6px">' + esc(secTitle(k, d)) + '</div>' +
           block(k, d, B, t, color, P) + '</div>';
       }).join('') + '</div>';
     var foot = '<div style="position:relative;flex:none;display:flex;justify-content:space-between;gap:16px;padding:10px 36px 16px;border-top:1px solid ' + t.footRule + ';font-size:9px;line-height:1.45;color:' + t.footInk + ';background:' + t.footBg + '">' +
@@ -312,7 +315,7 @@
     return !!(P.cover && lookName !== 'memo') || (sectionsOn(cfg).indexOf('photos') >= 0 && (P.photos || []).some(Boolean));
   }
 
-  var api = { STRAT: STRAT, strategyOf: strategyOf, figsFromCalc: figsFromCalc, splitAddress: splitAddress, pdfHasPhotos: pdfHasPhotos, encode: encode, decode: decode, DEFAULT_FEE: DEFAULT_FEE, SECS: SECS, ORDER: ORDER, LOOKS: LOOKS, LOOK_LIST: LOOK_LIST, SWATCHES: SWATCHES, DEFAULT_TERMS: DEFAULT_TERMS, esc: esc, money: money, initials: initials, dateText: dateText,
+  var api = { secTitle: secTitle, STRAT: STRAT, strategyOf: strategyOf, figsFromCalc: figsFromCalc, splitAddress: splitAddress, pdfHasPhotos: pdfHasPhotos, encode: encode, decode: decode, DEFAULT_FEE: DEFAULT_FEE, SECS: SECS, ORDER: ORDER, LOOKS: LOOKS, LOOK_LIST: LOOK_LIST, SWATCHES: SWATCHES, DEFAULT_TERMS: DEFAULT_TERMS, esc: esc, money: money, initials: initials, dateText: dateText,
     figsFromLedger: figsFromLedger, sectionsOn: sectionsOn, paginate: paginate, data: data, pageHTML: pageHTML, block: block, look: look, colourOk: colourOk, linkPayload: linkPayload, reserveMessage: reserveMessage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DealPack = api;
 })(this);

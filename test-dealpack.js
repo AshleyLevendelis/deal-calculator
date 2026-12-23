@@ -29,7 +29,10 @@ ok('EPC and size: rating, floor area, beds, value per sqm', d.epc.map(function (
 ok('BRR pack: BRR → BTL first (£81 a month, red: under £500), then the flip (£67,250 profit, 29.2% margin, green)', d.exits[1].head === '£67,250 profit' && d.exits[1].detail.indexOf('29.2% margin') > 0 && d.exits[1].color === '#2f8a5b' && d.exits[0].head === '£81/mo' && d.exits[0].color === '#c0392b', JSON.stringify(d.exits));
 ok('flip colours follow the target: 32% target makes 29.2% amber, 36% makes it red', DP.data(Object.assign({}, base, { flipTarget: 32 })).exits[1].color === '#b7791f' && DP.data(Object.assign({}, base, { flipTarget: 36 })).exits[1].color === '#c0392b');
 ok('no verdict or score anywhere in the words', !/verdict|score|good deal|strong|weak|borderline|hits \d of/i.test(JSON.stringify(d, function (k, v) { return k === 'strong' ? undefined : v; })));
-ok('nothing typed: plain words, no stray dashes', DP.data({ figs: F }).sub === 'Property' && DP.data({ figs: F }).epc[2].val === '–');
+ok('nothing typed: plain words, no stray dashes (empty boxes are left out)', DP.data({ figs: F }).sub === 'Property' && DP.data({ figs: F }).epc.map(function (e) { return e.val; }).join() === 'Not provided,Not provided');
+ok('no business name: no badge (never a "?"); with one, its initials', ['classic', 'editorial', 'bold', 'memo'].every(function (l) { return [0, 1].every(function (i) { var pp = DP.paginate(DP.sectionsOn({}))[i]; return DP.pageHTML(pp, l, {}, d, {}).indexOf('>?<') < 0 && DP.pageHTML(pp, l, brand, d, {}).indexOf('>AS<') > 0; }); }));
+ok('pennies under zero read £0, never "−£0"; a real loss keeps its minus', DP.data({ figs: Object.assign({}, F, { monthly: -0.3 }) }).exits[0].head === '£0/mo' && DP.data({ figs: Object.assign({}, F, { monthly: -12 }) }).exits[0].head === '−£12/mo');
+ok('headings as the client reads them: one way out is not "compared"', DP.secTitle('exits', d) === 'Exit strategies compared' && DP.secTitle('exits', { exits: [1] }) === 'Exit strategy' && DP.secTitle('fee', d) === 'Fee and terms' && DP.secTitle('figures', d) === 'Figures and costs');
 
 // Other costs and bridging appear only when there are any; the total includes them (no double counting)
 var Lb = Calc.ledger(Object.assign({ otherUpfront: 1000 }, deal), true), Fb = DP.figsFromLedger(Lb), db = DP.data(Object.assign({}, base, { figs: Fb }));
@@ -58,7 +61,7 @@ DP.LOOK_LIST.forEach(function (l) {
     var html = DP.pageHTML(p, l[0], brand, d, {});
     ok(l[0] + ' page ' + p.num + ': footer disclaimer, company and email, and n / total', html.indexOf('Estimates only, not financial, tax or legal advice') > 0 && html.indexOf('Acme Sourcing · jo@example.com') > 0 && html.indexOf(p.num + ' / 5') > 0);
     ok(l[0] + ' page ' + p.num + ': no street address when hidden', html.indexOf('Albert Road') < 0);
-    if (!p.cover) ok(l[0] + ' page ' + p.num + ': its two sections with their headings', p.blocks.every(function (k) { return html.indexOf('data-sec="' + k + '"') > 0 && html.indexOf(DP.SECS[k][0]) > 0; }));
+    if (!p.cover) ok(l[0] + ' page ' + p.num + ': its two sections with their headings', p.blocks.every(function (k) { return html.indexOf('data-sec="' + k + '"') > 0 && html.indexOf(DP.secTitle(k, d)) > 0; }));
   });
 });
 var cov = function (look) { return DP.pageHTML(pg[0], look, brand, d, { cover: 'data:image/jpeg;base64,AAAA' }); };
@@ -95,6 +98,9 @@ ok('strategy: any other calculator is that calculator', S({ view: 'btl', calc: '
 ok('strategy: Max price is a BRR → BTL; bridging or anything unknown is a flip', S({ view: 'recycle' }) === 'btl' && S({ view: 'bridging' }) === 'flip' && S({ view: 'nope' }) === 'flip');
 var DK = function (figs) { return DP.data(Object.assign({}, base, { figs: figs })); };
 // flip
+// how it was bought: a mortgage's deposit, cash, or a bridging loan (Dec 2026: cash used to read "Deposit at purchase (100%)")
+ok('bought with cash: no deposit row, the price in cash', DP.data(Object.assign({}, base, { figs: DP.figsFromLedger(Calc.ledger(deal, 'cash')) })).after[2].label === 'Cash to buy (no mortgage)' && DP.data(Object.assign({}, base, { figs: DP.figsFromLedger(Calc.ledger(deal, 'cash')) })).after[2].val === '£125,000');
+ok('bought with a bridge: the net loan, not a mortgage deposit', db.after[2].label === 'Bridging loan to buy' && db.after[2].val === '£93,750', JSON.stringify(db.after[2]));
 var Ff = DP.figsFromLedger(L, 'none'), fl = DK(Ff), Lf = L.exits.none.v;
 ok('flip: headline "Profit if sold after the works" = the flip profit £67,250', Ff.kind === 'flip' && fl.keyLabel === 'Profit if sold after the works' && fl.keyVal === '£67,250' && Lf.profit === 67250);
 ok('flip: fourth key figure is the profit if sold (green at 29.2%)', fl.stats[3].label === 'Profit if sold' && fl.stats[3].val === '£67,250' && fl.stats[3].color === '#2f8a5b');

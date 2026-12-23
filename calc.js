@@ -486,13 +486,42 @@
   // ---- Compare saved deals: different deals, each through one calculator ------------------------------
   // deals: [{ id, name, calc, data }]. With no asId each deal goes through the calculator it was saved from;
   // with asId every deal goes through that one, so two properties can be judged as the same strategy.
-  function compareDeals(deals, asId) {
-    return deals.map(function (d) {
-      var c = find(asId || d.calc) || find('flip'), r = rowFor(c, d.data);
-      r.key = d.id; r.dealName = d.name; r.calcId = c.id; r.calcName = r.name; r.name = d.name;
-      return r;
-    });
+  // A deal from the main screen keeps the way out it was saved on (Flip, BRR to BTL / HMO / SA) and how it was paid for (no
+  // funding, mortgage, bridging), so its row is worked out by the same ledger the main screen uses (Dec 2026: until then it
+  // went through the plain calculator, which knows neither, and a bridged deal showed as if the bridge were free).
+  var EXIT_NAMES = { none: 'Flip', btl: 'BRR \u2192 BTL', hmo: 'BRR \u2192 HMO', sa: 'BRR \u2192 SA' };
+  // What a deal can be run as: the four ways out ('sell' is the flip), then the calculators with screens of their own.
+  var RUN_AS = [['sell', EXIT_NAMES.none], ['flip', EXIT_NAMES.btl], ['hmobrr', EXIT_NAMES.hmo], ['sabrr', EXIT_NAMES.sa], ['btl', 'BTL'], ['hmo', 'HMO BTL'], ['sabtl', 'SA BTL'], ['r2rhmo', 'R2R HMO'], ['r2rsa', 'R2R SA']];
+  var AS_EXIT = { sell: 'none', flip: 'btl', hmobrr: 'hmo', sabrr: 'sa' };
+  // The way out a saved deal was saved on: 'none' | 'btl' | 'hmo' | 'sa', or null when it came from another calculator.
+  function savedExit(d) {
+    var id = d.calc || 'flip';
+    if (id === 'hmobrr') return 'hmo'; if (id === 'sabrr') return 'sa';
+    if (id !== 'flip' && find(id)) return null;
+    return d.view === 'flip' || d.letting === 'none' ? 'none' : 'btl';
   }
+  function savedFund(d) { return d.fund || (d.bridge ? 'bridge' : 'mortgage'); }
+  // R2R SA counts "units" of its own (the HMO's rooms never carry over); deals saved before that kept them as rooms.
+  function savedUnits(d) {
+    var x = d.data || {};
+    if (x.units !== undefined && x.units !== '') return x.units;
+    return d.calc === 'r2rsa' && !d.mode && x.rooms !== undefined && x.rooms !== '' ? x.rooms : 1;
+  }
+  // One saved deal's answer: d = { id, name, calc, view, letting, fund, bridge, mode, data }, asId = run it as another strategy.
+  function savedRow(d, asId) {
+    var exit = asId ? AS_EXIT[asId] || null : savedExit(d), r, c;
+    if (exit) {
+      var fund = savedFund(d), L = ledger(d.data || {}, fund), X = L.exits[exit], v = X.v, sell = exit === 'none';
+      r = { id: X.calcId, name: EXIT_NAMES[exit], exit: exit, fund: fund, entered: dealEntered(L.ps), moneyIn: v.totalIn, cashLeft: sell ? null : v.cashLeft, monthly: sell ? null : v.monthly, annual: sell ? null : v.annual,
+        roi: sell ? v.flipRoi : v.roi, breakeven: sell ? null : v.breakeven, refinance: !sell, profit: sell ? v.profit : null, margin: sell ? v.margin : null };
+    } else {
+      c = find(asId || d.calc);
+      r = rowFor(c, c.id === 'r2rsa' ? Object.assign({}, d.data, { rooms: savedUnits(d) }) : d.data); r.exit = null; r.fund = null; r.entered = true; r.profit = null; r.margin = null;
+    }
+    r.key = d.id; r.dealName = d.name; r.calcId = r.id; r.calcName = r.name; r.name = d.name;
+    return r;
+  }
+  function compareDeals(deals, asId) { return deals.map(function (d) { return savedRow(d, asId); }); }
 
   // ---- Field registry: one entry per distinct field id, for the "Your deal" screen ---------------------
   // usedBy is DERIVED from the calculators' own layouts, never hand-written, so a new field or calculator
@@ -849,7 +878,7 @@
       line: misses.length ? 'Misses: ' + misses.join(', ') : 'Every target met' };
   }
 
-  var api = { propertyTax: propertyTax, setTax: setTax, taxSetting: taxSetting, taxLabel: taxLabel, TAX_RATES: TAX_RATES, setTargets: setTargets, targets: targets, defaultTargets: defaultTargets, targetsSummary: targetsSummary, letTargets: letTargets, PAYBACK_GOOD: PAYBACK_GOOD, PAYBACK_OK: PAYBACK_OK, dealVerdict: dealVerdict, r2rVerdict: r2rVerdict, ownParts: ownParts, funding: funding, bridgeOf: bridgeOf, bridgeFigures: bridgeFigures, BRIDGE_FIGS: BRIDGE_FIGS, BRIDGE_NET_PCT: BRIDGE_NET_PCT, homeBuy: homeBuy, dealEntered: dealEntered, feedOrder: feedOrder, isAuction: isAuction, maybeAuction: maybeAuction, reducedLabel: reducedLabel, valueNote: valueNote, saleMatches: saleMatches, ledger: ledger, monthlyProfitVerdict: monthlyProfitVerdict, MONTHLY_PROFIT_TARGET: MONTHLY_PROFIT_TARGET, paybackVerdict: paybackVerdict, priceForBudget: priceForBudget, recyclePrice: recyclePrice, saleLabel: saleLabel, simplePlan: simplePlan, BRR_LETTING: BRR_LETTING, withUsual: withUsual, cashLeftAtPrice: cashLeftAtPrice, cashKind: cashKind, analyse: analyse, stampDuty: stampDuty, calcs: CALCS, tools: TOOLS, find: find, defaults: defaults, stateFor: stateFor, migrate: migrate, compareAll: compareAll, compareDeals: compareDeals, rank: rank, flipVerdict: flipVerdict, flipOkFrom: flipOkFrom, cashRoiVerdict: cashRoiVerdict, CASH_ROI_TARGET: CASH_ROI_TARGET, FLIP_TARGET: FLIP_TARGET, FLIP_OK: FLIP_OK, fieldRegistry: fieldRegistry, bridgingEffect: bridgingEffect };
+  var api = { propertyTax: propertyTax, setTax: setTax, taxSetting: taxSetting, taxLabel: taxLabel, TAX_RATES: TAX_RATES, setTargets: setTargets, targets: targets, defaultTargets: defaultTargets, targetsSummary: targetsSummary, letTargets: letTargets, PAYBACK_GOOD: PAYBACK_GOOD, PAYBACK_OK: PAYBACK_OK, dealVerdict: dealVerdict, r2rVerdict: r2rVerdict, ownParts: ownParts, funding: funding, bridgeOf: bridgeOf, bridgeFigures: bridgeFigures, BRIDGE_FIGS: BRIDGE_FIGS, BRIDGE_NET_PCT: BRIDGE_NET_PCT, homeBuy: homeBuy, dealEntered: dealEntered, feedOrder: feedOrder, isAuction: isAuction, maybeAuction: maybeAuction, reducedLabel: reducedLabel, valueNote: valueNote, saleMatches: saleMatches, ledger: ledger, monthlyProfitVerdict: monthlyProfitVerdict, MONTHLY_PROFIT_TARGET: MONTHLY_PROFIT_TARGET, paybackVerdict: paybackVerdict, priceForBudget: priceForBudget, recyclePrice: recyclePrice, saleLabel: saleLabel, simplePlan: simplePlan, BRR_LETTING: BRR_LETTING, withUsual: withUsual, cashLeftAtPrice: cashLeftAtPrice, cashKind: cashKind, analyse: analyse, stampDuty: stampDuty, calcs: CALCS, tools: TOOLS, find: find, defaults: defaults, stateFor: stateFor, migrate: migrate, compareAll: compareAll, compareDeals: compareDeals, savedRow: savedRow, savedExit: savedExit, savedFund: savedFund, savedUnits: savedUnits, EXIT_NAMES: EXIT_NAMES, RUN_AS: RUN_AS, AS_EXIT: AS_EXIT, rank: rank, flipVerdict: flipVerdict, flipOkFrom: flipOkFrom, cashRoiVerdict: cashRoiVerdict, CASH_ROI_TARGET: CASH_ROI_TARGET, FLIP_TARGET: FLIP_TARGET, FLIP_OK: FLIP_OK, fieldRegistry: fieldRegistry, bridgingEffect: bridgingEffect };
   setTargets(DEFAULT_TARGETS);
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Calc = api;
 })(this);

@@ -5,7 +5,7 @@
 
   // Text in the PDF is single-byte. Anything outside Latin-1 is replaced rather than corrupting the file.
   function clean(s) {
-    s = String(s == null ? '' : s).replace(/∞ \(no cash left in\)/g, 'No cash left in').replace(/∞/g, 'No cash left in').replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+    s = String(s == null ? '' : s).replace(/∞ \(no cash left in\)/g, 'No cash left in').replace(/∞/g, 'No cash left in').replace(/\s*→\s*/g, ' to ').replace(/·/g, '-').replace(/[–—−]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
     return s.replace(/[^\x20-\x7e\xa3]/g, '?');
   }
   function esc(s) { return clean(s).replace(/([\\()])/g, '\\$1'); }
@@ -103,7 +103,7 @@
     });
     var anyRefi = d.rows.some(function (r) { return r.refinance; });
     doc.ensure(20);
-    doc.text(M, doc.y - 10, (anyRefi ? '* ROI is on the cash left in after refinancing. ' : '') + 'Others are on the money put in. ROI and profits are per year.', 8, false, true); doc.y -= 26;
+    doc.text(M, doc.y - 10, (anyRefi ? '* ROI is on the cash left in after refinancing. ' : '') + 'Others are on the money put in. ROI and profits are per year (a flip: once, when sold).', 8, false, true); doc.y -= 26;
 
     // flip (only in the single-deal comparison)
     if (d.flip) {

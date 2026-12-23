@@ -255,7 +255,8 @@
       (st.kind === 'r2r' ? [['Rent you pay', M(F.rentPaid) + '/mo'], ['Deposit / up-front rent', M(F.upfront)], ['Refurb', M(F.refurb)], ['Furnishing', M(F.furnishing)], ['Other costs', M(F.other)], ['Monthly income', M(F.income)]]
         : st.kind === 'let' ? [['Purchase price', M(F.price)], ['Deposit', F.depositPct + '%'], ['Refurb', M(F.refurb)], ['Legal', M(F.legal)], ['Other costs', M(F.other)], ['Stamp duty', M(F.sdlt)], ['Monthly income', M(F.income)], ['Mortgage rate', F.rate + '%']]
         : [['End value', M(F.endValue)], ['Refurb', M(F.refurb)], ['Legal', M(F.legal)], ['Other costs', M(F.other)], ['Stamp duty', M(F.sdlt)], ['Purchase price', M(F.price)]]
-          .concat(st.kind === 'brr' ? [[st.exit === 'btl' ? 'Rent' : 'Monthly income', M(F.rent) + '/mo'], ['Lender pays / deposit', F.ltv + '% / ' + F.depositPct + '%']] : [])
+          .concat(st.kind === 'brr' ? [[st.exit === 'btl' ? 'Rent' : 'Monthly income', M(F.rent) + '/mo'], F.fund === 'cash' || F.fund === 'bridge' ? ['Lender pays at the refinance', F.ltv + '%'] : ['Lender pays / deposit', F.ltv + '% / ' + F.depositPct + '%']] : [])
+          .concat(st.kind === 'brr' && F.fund === 'bridge' ? [['Bridging loan to buy', M(F.bridgeNet)]] : [])
           .concat(F.bridgeCost ? [['Bridging cost', M(F.bridgeCost)]] : [])).forEach(function (r) {
         var row = h('div', 'pk-row'); row.appendChild(h('span', '', r[0])); row.appendChild(h('b', 'fig', r[1])); fc.appendChild(row);
       });

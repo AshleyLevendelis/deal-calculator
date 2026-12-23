@@ -5,19 +5,19 @@
   var $ = function (id) { return document.getElementById(id); };
   var gbp = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits: 0 });
   var gbp2 = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits: 2 });
-  var money = function (v) { return (v < 0 ? '-' : '') + gbp.format(Math.abs(v)); };
-  var money2 = function (v) { return (v < 0 ? '-' : '') + gbp2.format(Math.abs(v)); };
+  var money = function (v) { return (v <= -0.5 ? '−' : '') + gbp.format(Math.abs(v)); };
+  var money2 = function (v) { return (v <= -0.005 ? '−' : '') + gbp2.format(Math.abs(v)); };
   function fmt(f, v) {
     if (v == null) return '—';
     if (typeof v === 'string') return v;
     if (f === 'gbp') return money(v);
     if (f === 'gbp2') return money2(v);
-    if (f === 'pct') return (v * 100).toFixed(1) + '%';
+    if (f === 'pct') return (v * 100).toFixed(1).replace(/^-(?=0\.0$)/, '').replace('-', '−') + '%';
     if (f === 'months') return (Math.round(v * 10) / 10) + ' months';
     return String(v);
   }
   function load(k, d) { try { var s = localStorage.getItem(k); return s ? JSON.parse(s) : d; } catch (e) { return d; } }
-  function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }   // false: the phone's storage is full
   function tone(el, v) {
     el.classList.remove('good', 'bad');
     if (typeof v === 'number' && v !== 0) el.classList.add(v > 0 ? 'good' : 'bad');
@@ -88,7 +88,7 @@
   // ---- The Calculator tab: one screen, a strategy picker, the result, then the figures ------------------------
   // The design's picker plus HMO BTL and SA BTL, which it leaves out. "brr" is the flip calculator read as a refinance.
   var STRATS = [
-    { key: 'brr', name: 'Calculator', calc: 'flip' }, { key: 'recycle', name: 'Max price', calc: 'recycle' },
+    { key: 'brr', name: 'BRR & flip', calc: 'flip' }, { key: 'recycle', name: 'Max price', calc: 'recycle' },
     { key: 'btl', name: 'BTL', calc: 'btl' }, { key: 'hmo', name: 'HMO BTL', calc: 'hmo' }, { key: 'sabtl', name: 'SA BTL', calc: 'sabtl' },
     { key: 'r2rhmo', name: 'R2R HMO', calc: 'r2rhmo' }, { key: 'r2rsa', name: 'R2R SA', calc: 'r2rsa' }
   ];
@@ -182,7 +182,7 @@
     furnishing: [0, 20000, 250], maintPct: [0, 20, 0.5], council: [0, 400, 1], utilities: [0, 800, 5], other: [0, 800, 5], nightlyRate: [40, 400, 5], occupancyPct: [30, 100, 1],
     commPct: [0, 30, 0.5], maintOnMortgagePct: [0, 30, 0.5], channel: [0, 100, 1], maintOnRentPct: [0, 20, 0.5], insurance: [0, 200, 1], depositPct: [5, 50, 1], ltv: [50, 85, 1] };
   var EXIT_CARDS = [['none', 'Flip'], ['btl', 'BTL'], ['hmo', 'HMO'], ['sa', 'SA']];
-  var EXIT_NAME = { none: 'Flip', btl: 'BRR → BTL', hmo: 'BRR → HMO', sa: 'BRR → SA' };
+  var EXIT_NAME = Calc.EXIT_NAMES;
   // The bridge's five figures (design 1b): net loan in a 60%-140% window like the money sliders, the rest in fixed ranges
   // (a typed figure may go past the top). levels: the step, then finer steps when the finger slides down.
   var BRIDGE_ROWS = { bridgeNet: { window: true, range: [0, 300000], levels: [500, 100, 25], nudge: 500, grow: 10000 }, bridgeRatePct: { range: [0, 2], levels: [0.01, 0.01, 0.01] },
@@ -231,11 +231,12 @@
 
   // A number that can be tapped and typed over. While it has focus its text is left alone; figures still update around it.
   function numBox(o) {
-    var input = h('input', o.cls || ''); input.setAttribute('inputmode', o.decimal ? 'decimal' : 'numeric'); input.setAttribute('autocomplete', 'off');
+    var input = h('input', o.cls || ''); input.setAttribute('inputmode', o.decimal ? 'decimal' : 'numeric'); input.setAttribute('autocomplete', 'off'); input.placeholder = '0';
     if (o.label) input.setAttribute('aria-label', o.label); if (o.id) input.id = o.id;
     input.addEventListener('focus', function () { setTimeout(function () { try { input.select(); } catch (e) {} }, 0); });
     input.addEventListener('input', function () {
-      var raw = input.value.replace(o.decimal ? /[^0-9.]/g : /[^0-9]/g, '');
+      var raw = o.decimal ? input.value.replace(/[^0-9.]/g, '') : input.value.split('.')[0].replace(/[^0-9]/g, ''), dot = raw.indexOf('.');
+      if (dot >= 0) raw = raw.slice(0, dot + 1) + raw.slice(dot + 1).replace(/\./g, '');       // "£125,000.50" pasted into a whole-pound box is 125,000
       if (input.value !== raw) input.value = raw;                      // letters and symbols never stay in the box
       input.classList.remove('ex'); o.set(o.decimal ? raw : (Number(raw) || 0));
     });
@@ -519,7 +520,7 @@
     var dh = h('div', 'lg-hrow'), clr = h('button', 'clear-pill'); clr.type = 'button';
     clr.appendChild(h('span', 'x', '×')); clr.appendChild(document.createTextNode('Clear figures'));
     // Empties end value, price, refurb and any other costs (legal and the rest stay), ready for a new deal. Reset brings them back.
-    clr.onclick = function () { ['endValue', 'purchasePrice', 'refurb', 'otherUpfront'].forEach(function (id) { deal[id] = 0; }); store(DEAL, deal); refreshLedger(); };
+    clr.onclick = function () { ['endValue', 'purchasePrice', 'refurb', 'otherUpfront'].forEach(function (id) { deal[id] = 0; }); store(DEAL, deal); store(OPEN_KEY, ''); refreshLedger(); };
     dh.appendChild(h('p', 'lg-h', 'The deal')); dh.appendChild(clr); box.appendChild(dh);
     DEAL_ORDER.forEach(function (id) {
       if (id === 'purchasePrice') {                                   // stamp duty sits in its own card, just above the price
@@ -702,7 +703,7 @@
         T.income.val.textContent = money2(v.monthly + v.expenses); T.expenses.val.textContent = '−' + money2(v.expenses);
         T.monthly.val.textContent = money2(v.monthly) + tickOf(mv); T.monthly.val.className = 'fig ' + (mv || '');
         T.annual.val.textContent = money(v.annual) + tickOf(mv); T.annual.val.className = 'fig ' + (mv || '');
-        T.back.val.textContent = v.cashLeft <= 0 ? '—' : typeof v.breakeven === 'number' && isFinite(v.breakeven) ? fmt('months', v.breakeven) : 'Never at this rent'; T.back.val.className = 'fig ' + bv;
+        T.back.val.textContent = v.cashLeft <= 0 ? 'All back already' : typeof v.breakeven === 'number' && isFinite(v.breakeven) ? fmt('months', v.breakeven) : 'Never at this rent'; T.back.val.className = 'fig ' + bv;
         var rv = Calc.cashRoiVerdict(v.roi); T.roi.val.textContent = pctText(v.roi) + tickOf(rv); T.roi.val.className = 'fig ' + (rv || '');
         T.pay.val.textContent = v.paybackPrice == null ? '—' : money(v.paybackPrice);
       });
@@ -815,7 +816,8 @@
     }
     folds.forEach(function (f) { if (!f.card.parentNode) box.appendChild(f.card); });   // the bridge's fold sits in its card
     var hb = h('p', 'lg-foot', 'Buying a home to live in? '), hbl = h('button', 'lg-link', 'What you’d pay →'); hbl.type = 'button'; hbl.onclick = function () { location.hash = '#home'; }; hb.appendChild(hbl); page.appendChild(hb);
-    var ul = h('button', 'text-link', 'Set my usual figures →'); ul.onclick = function () { location.hash = '#usual'; }; page.appendChild(ul);
+    page.appendChild(otherCalcs());
+    var ul = h('button', 'text-link', 'Set my usual figures →'); ul.type = 'button'; ul.onclick = function () { location.hash = '#usual'; }; page.appendChild(ul);
     page.appendChild(legalFooter());
     setView(ledgerView, false);
 
@@ -870,7 +872,7 @@
     var heroRow = h('div', 'pin-row'), hero = h('div', 'pin-fig fig'), side = h('div', 'pin-side'), sideFig = h('div', 'pin-side-fig fig'), sideCap = h('div', 'pin-side-cap', 'ROI on your money in');
     side.appendChild(sideFig); side.appendChild(sideCap); heroRow.appendChild(hero); heroRow.appendChild(side); pin.appendChild(heroRow);
     var tiles = h('div', 'pin-tiles'), mkTile = function (label, cap) { var t = h('div', 'pin-tile'), v = h('b', 'fig'); t.appendChild(h('span', 'pt-l', label)); t.appendChild(v); t.appendChild(h('span', 'pt-c', cap)); tiles.appendChild(t); return v; };
-    var tinV = mkTile('Your own money in', 'Up-front rent, refurb and furnishing'), annV = mkTile('Profit a year', 'Monthly profit × 12');
+    var tinV = mkTile('Your own money in', 'All up-front costs'), annV = mkTile('Profit a year', 'Monthly profit × 12');
     pin.appendChild(tiles);
     var drawVerdict = verdictStrip(pin);
     box.appendChild(pin);
@@ -933,6 +935,13 @@
     refreshLedger();
   }
 
+  // The calculators with screens of their own (Max price and the mortgaged lets), one tap from the foot of the main screen.
+  function otherCalcs() {
+    var wrap = h('div', 'other-calcs'); wrap.appendChild(h('p', 'lg-h', 'Other calculators'));
+    var row = h('div', 'oc-row');
+    ['recycle', 'btl', 'hmo', 'sabtl'].forEach(function (k) { var b = h('button', '', stratByKey(k).name); b.type = 'button'; b.onclick = function () { location.hash = '#c/' + k; }; row.appendChild(b); });
+    wrap.appendChild(row); return wrap;
+  }
   function renderCalculator() {
     var box = $('v-home'); box.innerHTML = ''; nodes = { calcs: [], banners: [], res: null, mp: null, plan: null, ledger: null };
     var st = stratByKey(calcKey) || stratByKey('brr'); calcKey = st.key;
@@ -1000,7 +1009,7 @@
     folds = [];
     if (working.length || recycle) {
       if (openFold !== 'work') openFold = null;
-      var wf = fold('work', 'How it adds up'), last = null; wf.sum.textContent = recycle ? 'Max price = LTV × end value − refurb − legal − stamp duty' : '';
+      var wf = fold('work', 'How it adds up'), last = null; wf.sum.textContent = recycle ? 'The refinance, less every other cost' : '';
       if (recycle) { var rowsBox = h('div'); wf.body.appendChild(rowsBox); nodes.mp.rows = rowsBox; }
       working.forEach(function (w) {
         if (w[0] !== last) { wf.body.appendChild(h('p', 'c6-sec', w[0])); last = w[0]; }
@@ -1135,13 +1144,45 @@
     if (changed) store(DEALS, list);
     return list;
   }
-  function saveDeal() {
-    var name = prompt('Name this deal (e.g. the address)'); if (!name) return;
-    var list = getDeals(); list.unshift({ id: newId(), v: 2, calc: current.id, view: calcKey, mode: R2R_MODES[calcKey] ? 'r2r' : 'buy', letting: brrLet, bridge: bridgeOn, fund: fundMode, name: name.trim(), data: eff(deal), savedAt: Date.now() }); store(DEALS, list);
-    if (clientReportsOn()) { savedNext(list[0]); return; }
-    alert('Saved. Find it under Saved.');
+  // Save (Dec 2026: a sheet of the app's own, not the browser's box). A deal opened from Saved, or saved a moment ago, can be
+  // updated in place; before, every Save made another copy. The link is only offered on the kind of screen it was saved from,
+  // and "Clear figures" drops it, so a new property never lands on an old deal by accident.
+  var OPEN_KEY = 'deal-analyser:openDeal';
+  function savedNow() {
+    var x = { v: 2, calc: current.id, view: calcKey, mode: R2R_MODES[calcKey] ? 'r2r' : 'buy', letting: brrLet, bridge: bridgeOn, fund: fundMode, data: eff(deal), savedAt: Date.now() };
+    if (calcKey === 'r2rsa') x.data.units = r2rEff('r2rsa').rooms;      // SA's own units, kept with the deal
+    return x;
   }
-  // Sourcers, after Save: make a deal pack (design 12a), or carry on.
+  function openedDeal() {
+    var id = load(OPEN_KEY, ''), now = { calc: current.id, view: calcKey, letting: brrLet };
+    return !id ? null : getDeals().filter(function (d) { return d.id === id && (Calc.savedExit(d) ? !!Calc.savedExit(now) : !Calc.savedExit(now) && d.calc === now.calc); })[0] || null;
+  }
+  function saveDeal() {
+    var was = openedDeal(), nameBox;
+    openSheet(function (sheet) {
+      sheetHead(sheet, 'Save this deal', 'Cancel', true);
+      var full = h('p', 'sv-full'); full.hidden = true; full.setAttribute('role', 'alert');
+      var keep = function (list, d) {
+        if (!store(DEALS, list)) { full.textContent = 'This phone’s storage for the app is full, so the deal was not saved. Delete a deal you no longer need, then save again.'; full.hidden = false; return; }
+        store(OPEN_KEY, d.id); savedNext(d);
+      };
+      if (was) {
+        var up = h('button', 'primary sv-btn', 'Update “' + was.name + '”'); up.type = 'button';
+        up.onclick = function () { var list = getDeals(), d = list.filter(function (x) { return x.id === was.id; })[0]; if (!d) return; Object.assign(d, savedNow()); keep(list, d); };
+        sheet.appendChild(h('p', 'bs-intro', 'Replace the saved figures with the ones on screen. Its note stays.')); sheet.appendChild(up);
+        sheet.appendChild(h('p', 'sv-or', 'Or save it as a new deal'));
+      } else sheet.appendChild(h('p', 'bs-intro', 'Give it a name you will recognise, such as the address.'));
+      var lab = h('label', 'sv-name'), inp = nameBox = h('input'); lab.appendChild(h('span', '', 'Name')); lab.appendChild(inp);
+      inp.id = 'save-name'; inp.type = 'text'; inp.placeholder = 'e.g. 12 Albert Road, Margate'; inp.setAttribute('autocomplete', 'off'); inp.setAttribute('enterkeyhint', 'done');
+      var go = h('button', (was ? 'sec' : 'primary') + ' sv-btn', was ? 'Save as a new deal' : 'Save'); go.type = 'button'; go.disabled = true;
+      var add = function () { var nm = inp.value.trim(); if (!nm) return; var list = getDeals(), d = Object.assign({ id: newId(), name: nm }, savedNow()); list.unshift(d); keep(list, d); };
+      inp.addEventListener('input', function () { go.disabled = !inp.value.trim(); });
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+      go.onclick = add; sheet.appendChild(lab); sheet.appendChild(go); sheet.appendChild(full);
+    });
+    if (!was) nameBox.focus();
+  }
+  // After Save: the saved deals, and for sourcers a deal pack (design 12a); Done carries on.
   function savedNext(d) {
     openSheet(function (sheet) {
       sheetHead(sheet, 'Saved', 'Done');
@@ -1152,7 +1193,8 @@
         tt.appendChild(h('b', '', title)); if (tag) tt.firstChild.appendChild(tag); tt.appendChild(h('small', '', sub)); b.appendChild(tt); b.appendChild(h('span', 'st9-chev', '›'));
         b.onclick = function () { closeSettings(); go(); }; card.appendChild(b);
       };
-      row('Make a deal pack', 'A branded PDF and a link your client can reserve from', function () { Pack.start(d.id); }, Pack.pro('in'));
+      if (clientReportsOn()) row('Make a deal pack', 'A branded PDF and a link your client can reserve from', function () { Pack.start(d.id); }, Pack.pro('in'));
+      row('See your saved deals', 'Compare them, add a note, or open one again', function () { location.hash = '#saved'; });
       sheet.appendChild(card);
     });
   }
@@ -1165,15 +1207,21 @@
   }
   var sel = {};                                   // ticked saved deals, by id (kept while the app is open)
   var savedAs = '';                               // '' = each deal through the calculator it was saved from
-  function openDeal(d, calcId) {
-    deal = Object.assign({}, dealData(d)); ledgerStart = null;
-    if ((d.calc === 'r2rsa' || calcId === 'r2rsa') && deal.units === undefined && deal.rooms !== undefined) deal.units = deal.rooms;   // saved before SA had its own units
-    store(DEAL, deal);
-    fundFromDeal(d);
-    if (d.view === 'flip' || d.view === 'brr') { setLet(d.view === 'brr' && d.letting ? d.letting : 'none'); location.hash = '#c/brr'; }
-    else if (calcId === 'flip') { setLet('none'); location.hash = '#c/brr'; }     // saved before the screens merged: the basics show both flip and refinance
-    else goCalc(calcId);
+  // Put a saved deal's figures and funding on screen (the Calculator and the deal pack both start here).
+  function loadSaved(d) {
+    deal = Object.assign({}, dealData(d)); ledgerStart = null; r2rStart = null;
+    if (d.calc === 'r2rsa') deal.units = Calc.savedUnits(d);            // saved before SA had its own units: its rooms
+    store(DEAL, deal); store(OPEN_KEY, d.id); fundFromDeal(d);
   }
+  // Opens on the way out it was saved on, so the Calculator shows the same answer as its card. as = the strategy it is being
+  // compared as (Compare > "Run every deal as").
+  function openDeal(d, as) {
+    var exit = as ? Calc.AS_EXIT[as] || null : Calc.savedExit(d); loadSaved(d);
+    if (exit) { setLet(exit); location.hash = '#c/brr'; } else goCalc(as || d.calc);
+  }
+  // What a saved deal needs for Calc.savedRow / compareDeals.
+  function forRow(d) { return { id: d.id, name: d.name, calc: d.calc || 'flip', view: d.view, letting: d.letting, fund: d.fund, bridge: d.bridge, mode: d.mode, data: dealData(d) }; }
+  var FUND_WORDS = { cash: '', mortgage: '', bridge: ' with bridging' };
   function renderDeals() {
     var list = getDeals(), box = $('deals'), bar = $('sticky-bar'); box.innerHTML = '';
     box.appendChild(h('p', 'pg-title', 'Your deals'));
@@ -1189,22 +1237,23 @@
     go.onclick = function () { location.hash = '#saved-compare'; };
     list.forEach(function (d, i) {
       var c = Calc.find(d.calc || 'flip'); if (!c) return;
-      var v = c.compute(Calc.stateFor(c, dealData(d))).v, card = h('article', 'd6' + (sel[d.id] ? ' on' : '')), top = h('div', 'd6-top');
+      var row = c.costOnly || c.solver ? null : Calc.savedRow(forRow(d)), v = row ? null : c.compute(Calc.stateFor(c, dealData(d))).v, card = h('article', 'd6' + (sel[d.id] ? ' on' : '')), top = h('div', 'd6-top');
       // the round tick
       var chk = h('label', 'chk'), tick = h('input'); tick.type = 'checkbox'; tick.checked = !!sel[d.id]; tick.setAttribute('aria-label', 'Compare ' + d.name);
       tick.onchange = function () { if (tick.checked) sel[d.id] = true; else delete sel[d.id]; card.classList.toggle('on', tick.checked); refreshBar(); };
       chk.appendChild(tick); chk.appendChild(h('i')); top.appendChild(chk);
       // the name and what it is
-      var open = h('button', 'd6-open'), id = h('span', 'd6-id'), key = c.summary[2][1], flipExit = c.id === 'flip' && (d.letting === 'none' || (!d.letting && d.view === 'flip'));
-      id.appendChild(h('b', '', d.name)); id.appendChild(h('small', '', (flipExit ? 'Flip' : c.name) + ' · ' + relTime(d.savedAt || Date.now())));
+      var open = h('button', 'd6-open'), id = h('span', 'd6-id'), flipExit = !!row && row.exit === 'none';
+      id.appendChild(h('b', '', d.name)); id.appendChild(h('small', '', (row ? row.calcName + (FUND_WORDS[row.fund] || '') : c.name) + ' · ' + relTime(d.savedAt || Date.now())));
       // the answer, in its verdict colour, with a plain caption
       var fig = h('span', 'd6-fig'), roi = h('b', 'fig', ''), cap;
-      if (flipExit) { roi.textContent = flipMarginText(v.margin); roi.className = 'fig ' + flipCls(v.margin); cap = 'of end value'; }
-      else if (c.costOnly || c.solver) { roi.textContent = fmt(c.summary[2][2], v[key]); cap = c.summary[2][0]; }
-      else if (v.cashLeft != null) { roi.textContent = v.moneyOut ? '∞' : cashRoiText(v[key]); setCashRoi(roi, v[key]); cap = v.moneyOut ? 'No cash left in' : 'ROI on cash left in'; }
-      else { roi.textContent = fmt(c.summary[2][2], v[key]); tone(roi, typeof v[key] === 'number' ? v[key] : null); cap = 'ROI on money in'; }
+      if (!row) { roi.textContent = fmt(c.summary[2][2], v[c.summary[2][1]]); cap = c.summary[2][0]; }
+      else if (!row.entered) { roi.textContent = '—'; cap = 'No price or end value'; }
+      else if (flipExit) { roi.textContent = flipMarginText(row.margin); roi.className = 'fig ' + flipCls(row.margin); cap = 'of end value'; }
+      else if (row.refinance) { roi.textContent = isInf(row.roi) ? '∞' : cashRoiText(row.roi); setCashRoi(roi, row.roi); cap = isInf(row.roi) ? 'No cash left in' : 'ROI on cash left in'; }
+      else { roi.textContent = isInf(row.roi) ? '∞' : fmt('pct', row.roi); tone(roi, typeof row.roi === 'number' ? row.roi : null); cap = 'ROI on money in'; }
       fig.appendChild(roi); fig.appendChild(h('small', '', cap));
-      open.appendChild(id); open.appendChild(fig); open.onclick = function () { openDeal(d, c.id); }; top.appendChild(open); card.appendChild(top);
+      open.appendChild(id); open.appendChild(fig); open.onclick = function () { openDeal(d); }; top.appendChild(open); card.appendChild(top);
       // under a dashed rule: the note, the deal pack, delete
       var bot = h('div', 'd6-bot'), nr = h('div', 'd6-note');
       var del = h('button', 'd6-del', '×'); del.type = 'button'; del.setAttribute('aria-label', 'Delete ' + d.name);
@@ -1214,7 +1263,9 @@
       var drawNote = function (editing) {
         nr.innerHTML = ''; bot.classList.toggle('editing', editing);
         if (editing) {
-          nr.appendChild(noteArea(d.note, function (x) { d.note = x; store(DEALS, list); }));
+          var nl = h('label', 'd6-name'), ni = h('input'); nl.appendChild(h('span', '', 'Name')); nl.appendChild(ni); ni.type = 'text'; ni.value = d.name; ni.setAttribute('autocomplete', 'off');
+          ni.addEventListener('input', function () { if (ni.value.trim()) { d.name = ni.value.trim(); id.firstChild.textContent = d.name; store(DEALS, list); } });
+          nr.appendChild(nl); nr.appendChild(noteArea(d.note, function (x) { d.note = x; store(DEALS, list); }));
           var done = h('button', 'd6-link', 'Done'); done.type = 'button'; done.onclick = function () { drawNote(false); }; nr.appendChild(done);
         } else {
           var nb = h('button', 'd6-note-btn' + (d.note ? ' has' : ''), d.note ? d.note : 'Add a note'); nb.type = 'button'; nb.onclick = function () { drawNote(true); }; nr.appendChild(nb);
@@ -1233,7 +1284,7 @@
   function sortRows(rows) {
     var key = {
       roi: function (r) { return -Calc.rank(r.roi); },          // highest ROI first; "no cash left in" ranks top
-      monthly: function (r) { return -r.monthly; },
+      monthly: function (r) { return r.monthly == null ? Infinity : -r.monthly; },   // a flip has no monthly profit: last
       moneyIn: function (r) { return r.moneyIn; }               // least money in first
     }[sortBy];
     return rows.slice().sort(function (a, b) { var x = key(a), y = key(b); return x === y ? 0 : x < y ? -1 : 1; });
@@ -1242,15 +1293,17 @@
   function sortLabel() { return SORTS.filter(function (s) { return s[0] === sortBy; })[0][1]; }
   function today() { return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); }
   function pdfRow(r, sub) {
-    return { name: r.name, sub: sub, refinance: r.refinance, roi: fmt('pct', r.roi), monthly: money2(r.monthly), annual: money(r.annual), moneyIn: money(r.moneyIn),
-      extra: r.refinance ? 'Left in ' + money(r.cashLeft) : (r.breakeven == null ? '-' : fmt('months', r.breakeven)) };
+    var sell = r.exit === 'none';
+    return { name: r.name, sub: sub, refinance: r.refinance, roi: fmt('pct', r.roi), monthly: sell ? '-' : money2(r.monthly), annual: sell ? '-' : money(r.annual), moneyIn: money(r.moneyIn),
+      extra: sell ? 'Profit ' + money(r.profit) : r.refinance ? 'Left in ' + money(r.cashLeft) : (r.breakeven == null ? '-' : fmt('months', r.breakeven)) };
   }
+  function runAsName(k) { return Calc.RUN_AS.filter(function (x) { return x[0] === k; })[0][1]; }
   function savedPdfInput(rows) {
     return {
       title: 'Saved deals comparison', sortLabel: sortLabel(), details: null, flip: null, date: today(), tableTitle: 'SAVED DEALS', nameHeading: 'Deal',
-      note: savedAs ? 'Every deal is run as ' + Calc.find(savedAs).name + ', using the figures saved with each deal.'
-        : 'Each deal is run through the calculator it was saved from, using the figures saved with it. Estimates only.',
-      rows: sortRows(rows).map(function (r) { return pdfRow(r, r.calcName); })
+      note: savedAs ? 'Every deal is run as ' + runAsName(savedAs) + ', using the figures saved with each deal.'
+        : 'Each deal is worked out the way it was saved, using the figures saved with it. Estimates only.',
+      rows: sortRows(rows).map(function (r) { return pdfRow(r, r.calcName + (FUND_WORDS[r.fund] || '')); })
     };
   }
   function exportPdf(input, base) {
@@ -1276,15 +1329,14 @@
     card.type = 'button';
     top.appendChild(h('span', 'c6-rank', String(i + 1)));
     nm.appendChild(h('b', '', r.name)); if (sub) nm.appendChild(h('small', '', sub)); top.appendChild(nm);
-    var right = h('span', 'c6-roi'), big = h('b', 'fig', r.refinance ? cashRoiText(r.roi) : fmt('pct', r.roi));
-    if (r.refinance) setCashRoi(big, r.roi); else tone(big, typeof r.roi === 'number' ? r.roi : (Calc.rank(r.roi) === Infinity ? 1 : 0));
-    if (/^\u221e/.test(big.textContent)) big.textContent = '\u221e';   // "no cash left in" is the caption's job here
-    right.appendChild(big); right.appendChild(h('small', '', /^\u221e/.test(cashRoiText(r.roi)) && r.refinance ? 'No cash left in' : r.refinance ? 'ROI on cash left in' : 'ROI on money in'));
+    var right = h('span', 'c6-roi'), sell = r.exit === 'none', big = h('b', 'fig', isInf(r.roi) ? '∞' : r.refinance ? cashRoiText(r.roi) : fmt('pct', r.roi));
+    if (r.refinance) setCashRoi(big, r.roi); else tone(big, typeof r.roi === 'number' ? r.roi : isInf(r.roi) ? 1 : 0);
+    right.appendChild(big); right.appendChild(h('small', '', sell ? 'Return on money in' : r.refinance ? (isInf(r.roi) ? 'No cash left in' : 'ROI on cash left in') : 'ROI on money in'));
     top.appendChild(right); card.appendChild(top);
     var st = h('div', 'c6-stats');
-    st.appendChild(stat('Monthly profit', money2(r.monthly), r.monthly < 0 ? 'bad' : ''));
+    st.appendChild(sell ? stat('Profit when sold', money(r.profit), r.profit < 0 ? 'bad' : '') : stat('Monthly profit', money2(r.monthly), r.monthly < 0 ? 'bad' : ''));
     st.appendChild(stat('Money in', money(r.moneyIn)));
-    st.appendChild(r.refinance ? stat('Left in', money(r.cashLeft)) : stat('Breakeven', r.breakeven == null ? '—' : fmt('months', r.breakeven)));
+    st.appendChild(sell ? stat('Margin', flipMarginText(r.margin), flipCls(r.margin)) : r.refinance ? stat('Left in', cashText(r.cashLeft)) : stat('Breakeven', r.breakeven == null ? '—' : fmt('months', r.breakeven)));
     card.appendChild(st); card.onclick = onOpen;
     return card;
   }
@@ -1293,24 +1345,24 @@
     var box = $('v-scompare'); box.innerHTML = '';
     box.appendChild(h('p', 'pg-title', 'Deal against deal'));
     var ticked = getDeals().filter(function (d) { return sel[d.id]; });
-    // Bridging Loan and Recycle Price are tools, not strategies: they have no monthly profit or ROI to rank.
+    // Max price (and an old Bridging deal) is a tool, not a strategy: it has no monthly profit or ROI to rank.
     var picked = ticked.filter(function (d) { return Calc.calcs.indexOf(Calc.find(d.calc || 'flip')) >= 0; });
     if (picked.length < 2) {
-      box.appendChild(h('p', 'pg-lede', 'Tick two or more saved deals first, then tap Compare.' + (ticked.length > picked.length ? ' Deals saved from the Bridging Loan and Recycle Price tools cannot be ranked against strategies.' : '')));
+      box.appendChild(h('p', 'pg-lede', 'Tick two or more saved deals first, then tap Compare.' + (ticked.length > picked.length ? ' Max price deals cannot be ranked against strategies: they have no monthly profit or ROI.' : '')));
       var back = h('button', 'primary', 'Go to saved deals'); back.type = 'button'; back.onclick = function () { location.hash = '#saved'; }; box.appendChild(back); return;
     }
-    if (ticked.length > picked.length) box.appendChild(h('p', 'note', (ticked.length - picked.length) + ' ticked deal(s) from the Bridging Loan or Recycle Price tools are left out — they are not strategies.'));
-    box.appendChild(h('p', 'pg-lede', 'Each deal runs through the calculator it was saved from. Different strategies measure ROI on different amounts, so pick one strategy for a like-for-like view.'));
+    if (ticked.length > picked.length) box.appendChild(h('p', 'note', plural(ticked.length - picked.length, 'Max price deal') + ' left out: a maximum price has no monthly profit or ROI to rank.'));
+    box.appendChild(h('p', 'pg-lede', savedAs ? 'Every deal worked out as ' + runAsName(savedAs) + ', with its own figures and funding.' : 'Each deal is worked out the way you saved it. Different strategies measure ROI on different amounts, so pick one strategy for a like-for-like view.'));
     var ctl = h('div', 'c6-ctl');
     ctl.appendChild(h('p', 'c6-lab', 'Run every deal as'));
-    ctl.appendChild(segPicker([['', 'Each as saved']].concat(Calc.calcs.map(function (c) { return [c.id, c.name]; })), savedAs, function (x) { savedAs = x; renderSavedCompare(); }, { label: 'Run every deal as' }));
+    ctl.appendChild(segPicker([['', 'Each as saved']].concat(Calc.RUN_AS), savedAs, function (x) { savedAs = x; renderSavedCompare(); }, { label: 'Run every deal as' }));
     ctl.appendChild(h('p', 'c6-lab', 'Rank by'));
     ctl.appendChild(segPicker(SORTS, sortBy, function (x) { sortBy = x; renderSavedCompare(); }, { label: 'Rank by' }));
     box.appendChild(ctl);
-    var rows = Calc.compareDeals(picked.map(function (d) { return { id: d.id, name: d.name, calc: d.calc || 'flip', data: dealData(d) }; }), savedAs || undefined);
+    var rows = Calc.compareDeals(picked.map(forRow), savedAs || undefined);
     sortRows(rows).forEach(function (r, i) {
       var d = picked.filter(function (x) { return x.id === r.key; })[0];
-      box.appendChild(cardFor(r, i, r.calcName, function () { openDeal(d, r.calcId); }));
+      box.appendChild(cardFor(r, i, r.calcName + (FUND_WORDS[r.fund] || ''), function () { openDeal(d, savedAs || undefined); }));
     });
     var eb = h('button', 'sec c6-pdf', 'Download PDF'); eb.type = 'button';
     eb.onclick = function () { exportPdf(savedPdfInput(rows), 'saved-deals-comparison'); };
@@ -1354,11 +1406,12 @@
     var card = h('div', 'ob10-figs'), ex = Calc.defaults(Calc.find('flip'));
     [['purchasePrice', 'Purchase price', 'ob-price'], ['endValue', 'End value after any refurb', 'ob-end']].forEach(function (f) {
       var lab = h('label', 'ob10-fig'), row = h('span', 'ob10-num'), input = h('input'); lab.setAttribute('for', f[2]);
-      input.id = f[2]; input.setAttribute('inputmode', 'numeric'); input.setAttribute('autocomplete', 'off'); input.value = deal[f[0]] || '';
+      input.id = f[2]; input.setAttribute('inputmode', 'numeric'); input.setAttribute('autocomplete', 'off');
+      var tidy = function () { input.value = Number(deal[f[0]]) ? Number(deal[f[0]]).toLocaleString('en-GB') : ''; }; tidy(); input.addEventListener('blur', tidy);   // 125,000 once you leave the box
       input.placeholder = Number(ex[f[0]]).toLocaleString('en-GB');
       // Written to the shared deal on every keystroke, so tapping a letting card (which redraws this step) never loses it.
       input.addEventListener('input', function () {
-        var v = input.value.replace(/[^0-9]/g, ''); if (input.value !== v) input.value = v;
+        var v = input.value.split('.')[0].replace(/[^0-9]/g, ''); if (input.value !== v) input.value = v;
         if (v !== '') deal[f[0]] = v; else delete deal[f[0]]; store(DEAL, deal);
       });
       lab.appendChild(h('span', 'ob10-fl', f[1])); row.appendChild(h('span', 'cur', '£')); row.appendChild(input); lab.appendChild(row); card.appendChild(lab);
@@ -1660,8 +1713,8 @@
     sheet.appendChild(h('div', 'grab'));
     fill(sheet); $('settings-overlay').hidden = false; sheet.hidden = false;
   }
-  function sheetHead(sheet, title, btn) {
-    var hd = h('div', 'bs-head'), done = h('button', 'bs-done', btn); done.type = 'button'; done.onclick = closeSettings;
+  function sheetHead(sheet, title, btn, quiet) {
+    var hd = h('div', 'bs-head'), done = h('button', 'bs-done' + (quiet ? ' quiet' : ''), btn); done.type = 'button'; done.onclick = closeSettings;
     hd.appendChild(h('h2', '', title)); hd.appendChild(done); sheet.appendChild(hd);
   }
   var TARGET_ROWS = [['flip', 'Flip margin', '%', 1, 'Profit as a share of end value'], ['monthly', 'Monthly profit', '£', 50, 'BTL, HMO and SA, after all costs'],
@@ -1778,7 +1831,7 @@
   $('settings-overlay').onclick = closeSettings;
 
   // ---- routing: (empty = calculator)  #calculators  #saved  #saved-compare  #usual  #pack...  #c/<id> ---------------
-  var curHash = null, prevHash = null, prevHashSeen = null;
+  var curHash = null, prevHash = null, prevHashSeen = null, opening = true;   // opening: launch, or the Calculator tab just tapped
   function goBack() {
     var hash = location.hash;
     // Back returns to wherever this screen was opened from (the calculator, a saved deal), not always to the Calculator.
@@ -1796,7 +1849,8 @@
     if (hash !== curHash) { prevHash = curHash; curHash = hash; }
     var navigated = hash !== prevHashSeen; prevHashSeen = hash;
     if (c) { calcKey = c.key; store(STRAT_KEY, calcKey); }
-    else if (navigated && (hash === '' || hash === '#calculators')) openPreferred();   // no calculator in the address: your letting type's
+    else if (navigated && opening && (hash === '' || hash === '#calculators')) openPreferred();   // no calculator in the address: your letting type's
+    opening = false;                                                  // Back (from usual figures, buying a home...) keeps the way out you were on
     var PACK_VIEWS = { '#pack': 'pack', '#pack-setup': 'packsetup', '#pack-brand': 'packbrand', '#pack-preview': 'packprev' };
     if (PACK_VIEWS[hash] && !clientReportsOn()) { location.hash = '#calculators'; return; }     // the deal pack is for sourcers
     var view = c ? 'home' : hash === '#saved' ? 'saved' : hash === '#saved-compare' ? 'scompare' : hash === '#usual' ? 'usual' : hash === '#home' ? 'buy' : PACK_VIEWS[hash] || 'home';
@@ -1815,7 +1869,6 @@
     document.body.classList.toggle('has-bar', view === 'home');
     $('t-home').setAttribute('aria-selected', view === 'home' || view === 'usual' || view === 'buy'); $('t-saved').setAttribute('aria-selected', view === 'saved' || packView);
     $('title').textContent = view === 'scompare' ? 'Compare' : 'BRR Calculator';
-    $('tagline').hidden = overlayView;
     if (view === 'saved') renderDeals();
     if (view === 'home') renderCalculator();
     window.scrollTo(0, 0);
@@ -1823,17 +1876,17 @@
   var Pack = PackUI({ h: h, load: load, store: store, money: money, goBack: goBack, redraw: redraw, openSheet: openSheet, sheetHead: sheetHead, closeSettings: closeSettings,
     getDeals: getDeals, saveDeals: function (list) { store(DEALS, list); }, targets: function () { return Calc.targets(); },
     ledger: function () { return Calc.ledger(eff(deal), fundMode); }, currentLet: function () { return brrLet; },
-    calcOf: function (id) { var c = Calc.find(id), s = Calc.stateFor(c, eff(deal)); return { v: c.compute(s).v, s: s }; },
+    calcOf: function (id) { var c = Calc.find(id), s = Calc.stateFor(c, id === 'r2rsa' ? r2rEff(id) : eff(deal)); return { v: c.compute(s).v, s: s }; },
     openStrategy: function (st) {                                       // "Edit in calculator ›": the screen the deal was saved from
       var to = st.kind === 'flip' || st.kind === 'brr' ? '#c/brr' : '#c/' + st.calc;
       if (to === '#c/brr') setLet(st.kind === 'flip' ? 'none' : st.exit);
       if (location.hash === to) route(); else location.hash = to;
     },
-    loadDeal: function (d) { deal = Object.assign({}, dealData(d)); store(DEAL, deal); ledgerStart = null; fundFromDeal(d); } });
+    loadDeal: loadSaved });
   $('back').onclick = goBack;
-  $('t-home').onclick = function () { location.hash = '#calculators'; };
+  $('t-home').onclick = function () { opening = true; location.hash = '#calculators'; };
   $('t-saved').onclick = function () { location.hash = '#saved'; };
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', function () { closeSettings(); route(); });   // a sheet left open never covers the next screen (the phone's Back)
 
   applyTheme();
   if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);

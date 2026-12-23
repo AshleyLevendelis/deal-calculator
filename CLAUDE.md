@@ -48,7 +48,7 @@ anti-aliasing noise (at most 5 of 255 shades) on the Save bar at 360px; no sidew
 
 - Files: index.html (all CSS + skeleton), app.js (all screens and routing), calc.js (all maths, pure), pdf.js, sw.js.
 - Tests: `node test.js`, `node test-calcs.js`, `node test-pdf.js`, `node test-sw.js`, `node test-app.js`,
-  `node test-verdict.js`, `node test-tax-targets.js`, `node test-other-costs.js`, `node test-prefs.js`, `node test-dealpack.js`, `node test-money.js`, `node test-audit.js`, `node test-browser.js` — all must
+  `node test-verdict.js`, `node test-tax-targets.js`, `node test-other-costs.js`, `node test-prefs.js`, `node test-dealpack.js`, `node test-money.js`, `node test-audit.js`, `node test-saved.js`, `node test-browser.js` — all must
   pass. test-other-costs.js checks £1,000 of other costs adds exactly £1,000 everywhere and comes off the recycle price. test-tax-targets.js
   checks every place x buyer at the band edges (figures worked out by hand) and that every verdict and label follows the
   targets. New logic gets mutation-tested (break it on purpose,
@@ -58,7 +58,7 @@ anti-aliasing noise (at most 5 of 255 shades) on the Save bar at 360px; no sidew
   slider bubble, drag, snap tick once per entry, Set price, arrow keys, Reset, one fold open at a time, remembered exit
   and bridging, the verdict strip and its chips, Save in the panel, no action bar, Clear figures and the empty state,
   nothing behind the tab bar, 44px tap targets.
-- Every change that touches a precached file bumps the cache name in sw.js (deal-calculator-v1, v2, ...; now v39).
+- Every change that touches a precached file bumps the cache name in sw.js (deal-calculator-v1, v2, ...; now v40).
 - Push straight to main is fine. Do the tests first.
 - The live site and the Vercel project cannot be read from a cloud session (the egress proxy blocks *.vercel.app and the
   Vercel connection may not grant read access to the project). Ask Ashley to check on her phone.
@@ -544,3 +544,30 @@ first restyle)
 ## Tidy-up (Dec 2026): dead code removed
 - Removed unused code: newDeal, LETTINGS, MAIN_STRATS / stratMore, the choice-field builder (buildChoice; no calculator has a choice field now) and the CSS .choice, .r2r-total, .r2r-brk. Cache v39.
 - Stale notes: the older sections above describe the pre-10a rent to rent screen (Figures | Results switch, "Rent to rent" back button) and the pill-row strategies. The 10a and "One style" sections are the truth; the Figures | Results switch (viewSwitch) is now used by the Buy screen only.
+
+## Check of the whole app (23 Dec 2026, Ashley: "keep improving the app. check everything")
+- SAVED DEALS now show the same figures as the Calculator. Before, a main-screen deal's card and the saved comparison ignored
+  its way out (HMO / SA) and its bridging. calc.js savedRow(d, asId) is the one place: it goes through Calc.ledger(data,
+  fund).exits[exit]. RUN_AS = the "Run every deal as" list (Flip, BRR -> BTL / HMO / SA, then the other calculators);
+  savedExit / savedFund / savedUnits read old deals. A flip has no monthly profit or cash left (null), so it ranks last on
+  Monthly profit and its compare card shows Profit when sold / Margin / Return on money in. A deal with no price or end
+  value shows "-" and "No price or end value". A compare card opens the deal on the strategy it was compared as.
+- SAVE is the app's own sheet (no browser prompt): a name box, or "Update <name>" when the deal on screen was opened from
+  Saved or just saved (localStorage deal-analyser:openDeal; same kind of screen only; Clear figures drops the link; its note
+  stays) with "Or save it as a new deal" under it. If the phone's storage is full it says so (store() returns false). A
+  saved deal's name is edited with its note.
+- BACK keeps the way out you were on; "opens on your usual letting" applies only at launch and on the Calculator tab
+  (`opening` flag in app.js). Changing address closes any open sheet.
+- OTHER CALCULATORS (Max price, BTL, HMO BTL, SA BTL) are linked at the foot of the main screen (.oc-row).
+- FIXED, caused by the Dec tidy-up (v39): the .ab10-seg.n2/.n3/.n4 rules had been deleted, so the option switches in Settings
+  and Buying a home stacked. The class name is built in code ('ab10-seg n' + count): never delete by a plain text search.
+  Other built names: sg-*, sw-*, k-*, and ids starting lg- f- u- hb- tg-.
+- Money: "-" is the true minus sign, and pennies under zero read £0 (never "-£0"). pdf.js clean() turns the minus and arrow
+  back to plain characters. Typing boxes are all 16px or more (smaller makes an iPhone zoom in); an empty £ box shows a faint
+  0; pennies pasted into a whole-pound box are dropped.
+- Light theme contrast: tokens --loan, --goodTxt, --proInk. Base h2 / h3 / section now match the app (no capitals, no outline).
+- DEAL PACK: says how it was bought (Cash to buy / Bridging loan to buy / Deposit at purchase); no "?" badge without a
+  business name; empty EPC and size boxes left out; client headings from DealPack.secTitle ("Exit strategy" when there is
+  one, "Fee and terms", "Photos"); the builder keeps the SECS names.
+- Removed: pk/ and six2/ (42 leftover test screenshots). test-saved.js is new; test-browser.js runs its sections four at a
+  time (about 30 seconds). Run the test files side by side.
